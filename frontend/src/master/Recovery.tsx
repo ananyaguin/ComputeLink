@@ -1,19 +1,22 @@
 import { useState } from "react";
 import { api } from "../api";
 import { ago, shortId } from "../format";
-import { Button, Card, Empty, Pill } from "../ui";
+import { Button, Card, Empty, Pill, inputClass } from "../ui";
 import type { RecoverAck } from "../types";
 import type { PanelProps } from "./props";
 
 export function Recovery({ data, now, masterToken, reload, reportError }: PanelProps) {
   const [pending, setPending] = useState("");
   const [last, setLast] = useState<RecoverAck | null>(null);
+  const [target, setTarget] = useState("");
   const names = new Map(data.workers.map((worker) => [worker.id, worker.display_name]));
   const offline = data.workers.filter((worker) => worker.status === "offline");
   const expired = data.tasks.filter((task) => task.attempts.some((attempt) => attempt.status === "expired"));
   const requeued = data.tasks.filter((task) => task.status === "REQUEUED");
   const failed = data.tasks.filter((task) => task.status === "FAILED");
-  const timeline = data.events.filter((event) => /requeue|offline|failed|expired|reject|recover/i.test(`${event.kind} ${event.message}`));
+  const timeline = data.events.filter((event) =>
+    /requeue|offline|failed|expired|reject|recover|disconnect/i.test(`${event.kind} ${event.message}`),
+  );
   const actionable = data.tasks.filter((task) => task.status === "FAILED" || task.status === "ASSIGNED" || task.status === "RUNNING");
 
   async function run(name: string, action: () => Promise<void>) {
@@ -56,6 +59,34 @@ export function Recovery({ data, now, masterToken, reload, reportError }: PanelP
               Marked {last.workers_marked_offline} offline. Requeued {last.tasks_requeued}.
             </p>
           ) : null}
+        </div>
+      </Card>
+      <Card title="Simulate Worker Disconnect">
+        <p className="text-sm text-muted">
+          Test operation. It closes the selected worker’s connection and returns unfinished tasks to the queue. It is not a hardware-failure detector. Closing that browser tab does the same thing after the heartbeat timeout.
+        </p>
+        <div className="mt-3 flex flex-wrap items-center gap-3">
+          <select className={inputClass} value={target} onChange={(event) => setTarget(event.target.value)}>
+            <option value="">Select a worker</option>
+            {data.workers
+              .filter((worker) => worker.left_at == null)
+              .map((worker) => (
+                <option key={worker.id} value={worker.id}>
+                  {worker.display_name} · {worker.status}
+                </option>
+              ))}
+          </select>
+          <Button
+            tone="warn"
+            disabled={pending !== "" || target === ""}
+            onClick={() =>
+              void run("disconnect", async () => {
+                await api.testDisconnect(data.session.id, masterToken, target);
+              })
+            }
+          >
+            Simulate Worker Disconnect
+          </Button>
         </div>
       </Card>
       <Card title="Recovery timeline">

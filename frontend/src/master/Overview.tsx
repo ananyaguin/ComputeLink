@@ -11,12 +11,16 @@ export function Overview({ data, now, masterToken, joinUrl, reload, setJoinUrl, 
   const [pending, setPending] = useState("");
   const [copied, setCopied] = useState(false);
   const [help, setHelp] = useState(false);
-  const { session, events, config, jobs, workers } = data;
+  const { session, events, config, jobs, workers, tasks } = data;
   const shared = shareJoinUrl(joinUrl, config.lan_ip);
   const activeJobs = jobs.filter((job) => job.status === "queued" || job.status === "running").length;
   const completed = session.task_counts.COMPLETED ?? 0;
-  const running = (session.task_counts.RUNNING ?? 0) + (session.task_counts.ASSIGNED ?? 0);
+  const running = session.task_counts.RUNNING ?? 0;
   const pendingTasks = (session.task_counts.PENDING ?? 0) + (session.task_counts.REQUEUED ?? 0);
+  const assigned = session.task_counts.ASSIGNED ?? 0;
+  const failed = session.task_counts.FAILED ?? 0;
+  const totalTasks = Object.values(session.task_counts).reduce((sum, count) => sum + count, 0);
+  const reassigned = tasks.filter((task) => task.attempt_number > 1).length;
   const liveWorkers = workers.filter((worker) => worker.status === "online" || worker.status === "paused");
 
   async function run(name: string, action: () => Promise<void>) {
@@ -86,19 +90,14 @@ export function Overview({ data, now, masterToken, joinUrl, reload, setJoinUrl, 
 
       <div className="grid gap-4 lg:grid-cols-2">
         <Card title="Live Computing Activity">
-          <dl className="grid grid-cols-3 gap-3 text-sm">
-            <div>
-              <dt className="text-xs text-muted">Running</dt>
-              <dd className="mt-1 text-lg font-semibold tabular-nums text-cyan">{running}</dd>
-            </div>
-            <div>
-              <dt className="text-xs text-muted">Pending</dt>
-              <dd className="mt-1 text-lg font-semibold tabular-nums">{pendingTasks}</dd>
-            </div>
-            <div>
-              <dt className="text-xs text-muted">Completed</dt>
-              <dd className="mt-1 text-lg font-semibold tabular-nums text-ok">{completed}</dd>
-            </div>
+          <dl className="grid grid-cols-3 gap-3 text-sm sm:grid-cols-4">
+            <Count label="Total" value={totalTasks} />
+            <Count label="Pending" value={pendingTasks} />
+            <Count label="Assigned" value={assigned} />
+            <Count label="Running" value={running} tone="text-cyan" />
+            <Count label="Completed" value={completed} tone="text-ok" />
+            <Count label="Failed" value={failed} tone="text-bad" />
+            <Count label="Reassigned" value={reassigned} tone="text-warn" />
           </dl>
           {jobs.length === 0 ? (
             <p className="mt-4 text-sm text-muted">No jobs yet. Create one in Job Management.</p>
@@ -195,6 +194,15 @@ export function Overview({ data, now, masterToken, joinUrl, reload, setJoinUrl, 
           </ul>
         )}
       </Card>
+    </div>
+  );
+}
+
+function Count({ label, value, tone = "" }: { label: string; value: number; tone?: string }) {
+  return (
+    <div>
+      <dt className="text-xs text-muted">{label}</dt>
+      <dd className={`mt-1 text-lg font-semibold tabular-nums ${tone}`}>{value}</dd>
     </div>
   );
 }

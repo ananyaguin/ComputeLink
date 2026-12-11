@@ -6,6 +6,7 @@ import type {
   DashboardData,
   EventLog,
   Heartbeat,
+  ImageTile,
   Job,
   JoinInfo,
   JoinResult,
@@ -25,6 +26,15 @@ export class ApiError extends Error {
     this.name = "ApiError";
     this.status = status;
   }
+}
+
+export function encodePixels(bytes: Uint8Array): string {
+  let binary = "";
+  const size = 0x8000;
+  for (let index = 0; index < bytes.length; index += size) {
+    binary += String.fromCharCode(...bytes.subarray(index, index + size));
+  }
+  return btoa(binary);
 }
 
 function messageFrom(body: unknown, fallback: string): string {
@@ -138,6 +148,13 @@ export const api = {
     request<Job[]>(`/api/sessions/${sessionId}/jobs`, master(token)),
   createJob: (sessionId: string, token: string, body: Record<string, unknown>) =>
     request<Job>(`/api/sessions/${sessionId}/jobs`, { method: "POST", ...master(token), body }),
+  jobTiles: (jobId: string, token: string) => request<ImageTile[]>(`/api/jobs/${jobId}/tiles`, master(token)),
+  testDisconnect: (sessionId: string, token: string, workerId: string) =>
+    request<{ ok: boolean; worker_id: string; status: string }>(`/api/sessions/${sessionId}/test-disconnect`, {
+      method: "POST",
+      ...master(token),
+      body: { worker_id: workerId },
+    }),
   tasks: (sessionId: string, token: string) =>
     request<Task[]>(`/api/sessions/${sessionId}/tasks`, master(token)),
   events: (sessionId: string, token: string) =>
@@ -192,13 +209,14 @@ export const api = {
     workerRequest<{ ok: boolean; status: string }>(`/api/tasks/${task.task_id}/progress`, workerId, token, {
       body: { attempt_id: task.attempt_id, lease_token: task.lease_token, fraction },
     }),
-  result: (task: ClaimedTask, workerId: string, token: string, value: number, elapsedMs: number) =>
+  result: (task: ClaimedTask, workerId: string, token: string, value: number, elapsedMs: number, pixels?: Uint8Array) =>
     workerRequest<ResultAck>(`/api/tasks/${task.task_id}/result`, workerId, token, {
       body: {
         attempt_id: task.attempt_id,
         lease_token: task.lease_token,
         value,
         elapsed_ms: elapsedMs,
+        ...(pixels ? { pixels: encodePixels(pixels) } : {}),
       },
     }),
   release: (task: ClaimedTask, workerId: string, token: string) =>

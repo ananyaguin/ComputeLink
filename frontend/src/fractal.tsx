@@ -1,15 +1,32 @@
 import { useEffect, useRef } from "react";
+import type { ImageTile } from "./types";
+import { Button } from "./ui";
 
-export function FractalImage({
-  image,
+function paint(data: Uint8ClampedArray, index: number, n: number, maxIter: number) {
+  const offset = index * 4;
+  if (n >= maxIter) {
+    data[offset] = 11;
+    data[offset + 1] = 18;
+    data[offset + 2] = 32;
+  } else {
+    const t = n / Math.max(1, maxIter);
+    data[offset] = Math.round(66 * (1 - t) + 167 * t);
+    data[offset + 1] = Math.round(191 * (1 - t) + 139 * t);
+    data[offset + 2] = Math.round(255 * (1 - t) + 250 * t);
+  }
+  data[offset + 3] = 255;
+}
+
+export function FractalCanvas({
   width,
   height,
   maxIter,
+  tiles,
 }: {
-  image: string;
   width: number;
   height: number;
   maxIter: number;
+  tiles: ImageTile[];
 }) {
   const ref = useRef<HTMLCanvasElement>(null);
 
@@ -18,34 +35,48 @@ export function FractalImage({
     if (!canvas) return;
     const ctx = canvas.getContext("2d");
     if (!ctx) return;
-    const raw = Uint8Array.from(atob(image), (char) => char.charCodeAt(0));
     canvas.width = width;
     canvas.height = height;
-    const pixels = ctx.createImageData(width, height);
-    const count = Math.min(raw.length, width * height);
-    for (let i = 0; i < count; i += 1) {
-      const n = raw[i];
-      const offset = i * 4;
-      if (n >= maxIter) {
-        pixels.data[offset] = 11;
-        pixels.data[offset + 1] = 18;
-        pixels.data[offset + 2] = 32;
-      } else {
-        const t = n / Math.max(1, maxIter);
-        pixels.data[offset] = Math.round(66 * (1 - t) + 167 * t);
-        pixels.data[offset + 1] = Math.round(191 * (1 - t) + 139 * t);
-        pixels.data[offset + 2] = Math.round(255 * (1 - t) + 250 * t);
+    const image = ctx.createImageData(width, height);
+    for (const tile of tiles) {
+      const raw = Uint8Array.from(atob(tile.pixels), (char) => char.charCodeAt(0));
+      const span = tile.x1 - tile.x0;
+      let cursor = 0;
+      for (let py = tile.y0; py < tile.y1; py += 1) {
+        for (let px = tile.x0; px < tile.x1; px += 1) {
+          paint(image.data, py * width + px, raw[cursor] ?? 0, maxIter);
+          cursor += 1;
+        }
+        if (span <= 0) break;
       }
-      pixels.data[offset + 3] = 255;
     }
-    ctx.putImageData(pixels, 0, 0);
-  }, [image, width, height, maxIter]);
+    ctx.putImageData(image, 0, 0);
+  }, [width, height, maxIter, tiles]);
+
+  function download() {
+    const canvas = ref.current;
+    if (!canvas) return;
+    canvas.toBlob((blob) => {
+      if (!blob) return;
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = "mandelbrot.png";
+      link.click();
+      URL.revokeObjectURL(url);
+    }, "image/png");
+  }
 
   return (
-    <canvas
-      ref={ref}
-      className="h-auto w-full max-w-md rounded-xl border border-line bg-ink"
-      style={{ imageRendering: "pixelated" }}
-    />
+    <div>
+      <canvas
+        ref={ref}
+        className="h-auto w-full max-w-md rounded-xl border border-line bg-ink"
+        style={{ imageRendering: "pixelated" }}
+      />
+      <Button tone="ghost" className="mt-3" onClick={download} disabled={tiles.length === 0}>
+        Download final PNG
+      </Button>
+    </div>
   );
 }

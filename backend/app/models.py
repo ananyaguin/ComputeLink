@@ -17,6 +17,7 @@ class Settings(Base):
     max_chunk: Mapped[int] = mapped_column(Integer, default=1_000_000)
     max_tasks_per_job: Mapped[int] = mapped_column(Integer, default=200)
     benchmark_iters: Mapped[int] = mapped_column(Integer, default=200_000)
+    max_inflight: Mapped[int] = mapped_column(Integer, default=1)
 
 
 class Session(Base):

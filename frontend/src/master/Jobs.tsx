@@ -1,8 +1,10 @@
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { api } from "../api";
-import { FractalImage } from "../fractal";
-import { ago, shortId } from "../format";
+import { FractalCanvas } from "../fractal";
+import { ago, formatMs, shortId } from "../format";
+import { runLocalBaseline } from "../runTask";
 import { Button, Card, Empty, Field, Pill, inputClass } from "../ui";
+import type { ImageTile } from "../types";
 import type { PanelProps } from "./props";
 
 type Kind = "mandelbrot" | "hash_chain";
@@ -14,11 +16,14 @@ export function Jobs({ data, now, masterToken, reload, reportError }: PanelProps
   const [open, setOpen] = useState(false);
   const [kind, setKind] = useState<Kind>("mandelbrot");
   const [name, setName] = useState("Mandelbrot set");
-  const [width, setWidth] = useState(320);
-  const [height, setHeight] = useState(240);
+  const [width, setWidth] = useState(480);
+  const [height, setHeight] = useState(360);
   const [quality, setQuality] = useState<Quality>("standard");
   const [maxIter, setMaxIter] = useState(80);
+  const [zoom, setZoom] = useState(1);
   const [tiles, setTiles] = useState(12);
+  const [pixels, setPixels] = useState<Record<string, ImageTile[]>>({});
+  const [baseline, setBaseline] = useState<Record<string, number | "running">>({});
   const [total, setTotal] = useState(200_000);
   const [chunk, setChunk] = useState(100_000);
   const [pending, setPending] = useState(false);
@@ -39,6 +44,7 @@ export function Jobs({ data, now, masterToken, reload, reportError }: PanelProps
           width,
           height,
           max_iter: maxIter,
+          zoom,
           tiles,
           quality,
         });
@@ -56,6 +62,48 @@ export function Jobs({ data, now, masterToken, reload, reportError }: PanelProps
       reportError(error instanceof Error ? error.message : "Could not create the job.");
     } finally {
       setPending(false);
+    }
+  }
+
+  const watch = data.jobs
+    .filter((job) => job.kind === "mandelbrot" && job.completed_tasks > 0)
+    .map((job) => `${job.id}:${job.completed_tasks}`)
+    .join(",");
+
+  useEffect(() => {
+    const ids = watch
+      .split(",")
+      .filter(Boolean)
+      .map((item) => item.split(":")[0]);
+    if (ids.length === 0) return;
+    let stop = false;
+    for (const id of ids) {
+      void api
+        .jobTiles(id, masterToken)
+        .then((rows) => {
+          if (!stop) setPixels((prev) => ({ ...prev, [id]: rows }));
+        })
+        .catch(() => undefined);
+    }
+    return () => {
+      stop = true;
+    };
+  }, [watch, masterToken]);
+
+  async function measure(jobId: string) {
+    const job = data.jobs.find((item) => item.id === jobId);
+    if (!job?.params) return;
+    setBaseline((prev) => ({ ...prev, [jobId]: "running" }));
+    try {
+      const elapsed = await runLocalBaseline(job.params);
+      setBaseline((prev) => ({ ...prev, [jobId]: elapsed }));
+    } catch (error) {
+      setBaseline((prev) => {
+        const next = { ...prev };
+        delete next[jobId];
+        return next;
+      });
+      reportError(error instanceof Error ? error.message : "The local baseline failed.");
     }
   }
 
@@ -89,11 +137,11 @@ export function Jobs({ data, now, masterToken, reload, reportError }: PanelProps
             </Field>
             {kind === "mandelbrot" ? (
               <>
-                <Field label="Image width">
-                  <input className={inputClass} type="number" min={48} max={360} value={width} onChange={(event) => setWidth(Number(event.target.value))} required />
+                <Field label="Image width" hint="Up to 4096. A 4000×4000 image fits in 100 tiles.">
+                  <input className={inputClass} type="number" min={48} max={4096} value={width} onChange={(event) => setWidth(Number(event.target.value))} required />
                 </Field>
                 <Field label="Image height">
-                  <input className={inputClass} type="number" min={48} max={360} value={height} onChange={(event) => setHeight(Number(event.target.value))} required />
+                  <input className={inputClass} type="number" min={48} max={4096} value={height} onChange={(event) => setHeight(Number(event.target.value))} required />
                 </Field>
                 <Field label="Rendering quality" hint="Sets the iteration count. You can still edit it.">
                   <select className={inputClass} value={quality} onChange={(event) => pickQuality(event.target.value as Quality)}>
@@ -105,8 +153,11 @@ export function Jobs({ data, now, masterToken, reload, reportError }: PanelProps
                 <Field label="Maximum iterations">
                   <input className={inputClass} type="number" min={16} max={200} value={maxIter} onChange={(event) => setMaxIter(Number(event.target.value))} required />
                 </Field>
-                <Field label="Tile count" hint={`At most ${data.settings.max_tasks_per_job} tasks. The grid may round to a nearby count.`}>
-                  <input className={inputClass} type="number" min={1} max={200} value={tiles} onChange={(event) => setTiles(Number(event.target.value))} required />
+                <Field label="Zoom level" hint="1 is the full view. Higher values crop toward the center.">
+                  <input className={inputClass} type="number" min={1} max={16} value={zoom} onChange={(event) => setZoom(Number(event.target.value))} required />
+                </Field>
+                <Field label="Tile count" hint={`At most ${data.settings.max_tasks_per_job} tasks. Each tile must stay within 160,000 pixels.`}>
+                  <input className={inputClass} type="number" min={1} max={500} value={tiles} onChange={(event) => setTiles(Number(event.target.value))} required />
                 </Field>
               </>
             ) : (
@@ -136,7 +187,16 @@ export function Jobs({ data, now, masterToken, reload, reportError }: PanelProps
       ) : (
         data.jobs.map((job) => {
           const pct = job.task_count === 0 ? 0 : Math.round((job.completed_tasks / job.task_count) * 100);
-          const image = job.assembled?.kind === "mandelbrot" ? job.assembled : null;
+          const image = job.kind === "mandelbrot" && job.params ? job.params : null;
+          const rows = pixels[job.id] ?? [];
+          const local = baseline[job.id];
+          const distributed = job.completed_at ? Date.parse(job.completed_at) - Date.parse(job.created_at) : null;
+          const share = new Map<string, number>();
+          for (const task of data.tasks) {
+            if (task.job_id !== job.id || task.status !== "COMPLETED" || !task.assigned_worker_id) continue;
+            share.set(task.assigned_worker_id, (share.get(task.assigned_worker_id) ?? 0) + 1);
+          }
+          const names = new Map(data.workers.map((worker) => [worker.id, worker.display_name]));
           return (
             <Card key={job.id} title={job.name} action={<Pill value={job.status} />}>
               <p className="text-sm text-muted">
@@ -144,16 +204,37 @@ export function Jobs({ data, now, masterToken, reload, reportError }: PanelProps
               </p>
               {job.params ? (
                 <p className="mt-1 text-xs text-muted">
-                  {job.params.width}×{job.params.height} · {job.params.max_iter} iterations · {job.params.quality} · {job.params.cols * job.params.rows} tiles
+                  {job.params.width}×{job.params.height} · {job.params.max_iter} iterations · zoom {job.params.zoom ?? 1} · {job.params.quality} · {job.params.cols * job.params.rows} tiles
                 </p>
               ) : null}
               <div className="mt-3 h-1.5 overflow-hidden rounded-full bg-ink">
                 <div className="h-full rounded-full bg-accent" style={{ width: `${pct}%` }} />
               </div>
+              {share.size > 0 ? (
+                <p className="mt-2 text-sm text-muted">
+                  Worker contribution:{" "}
+                  {[...share.entries()].map(([id, count]) => `${names.get(id) ?? shortId(id)} ${count}`).join(" · ")}
+                </p>
+              ) : null}
               {job.failed_tasks > 0 ? <p className="mt-2 text-sm text-warn">{job.failed_tasks} failed. Requeue them from Failure Recovery.</p> : null}
               {image ? (
                 <div className="mt-4">
-                  <FractalImage image={image.image} width={image.width} height={image.height} maxIter={image.max_iter} />
+                  <p className="mb-2 text-sm text-muted">
+                    {rows.length}/{job.task_count} tiles assembled from worker pixels.
+                  </p>
+                  <FractalCanvas width={image.width} height={image.height} maxIter={image.max_iter} tiles={rows} />
+                  <div className="mt-3 flex flex-wrap items-center gap-3">
+                    <Button tone="ghost" disabled={local === "running"} onClick={() => void measure(job.id)}>
+                      {local === "running" ? "Measuring local baseline…" : "Measure local baseline"}
+                    </Button>
+                    {typeof local === "number" ? <p className="text-sm text-muted">This browser, same parameters: {formatMs(local)}.</p> : null}
+                    {distributed != null ? <p className="text-sm text-muted">Distributed wall time: {formatMs(distributed)}.</p> : null}
+                  </div>
+                  {typeof local === "number" && distributed != null ? (
+                    <p className="mt-2 text-xs text-muted">
+                      Distributed time includes waiting and network transfer. It is not always shorter than one browser.
+                    </p>
+                  ) : null}
                 </div>
               ) : null}
               {job.assembled?.kind === "hash_chain" ? (

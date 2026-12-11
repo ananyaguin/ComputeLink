@@ -23,9 +23,11 @@ export function tileRect(
   ];
 }
 
-function escape(px: number, py: number, width: number, height: number, maxIter: number): number {
-  const cr = -2_000_000 + idiv(px * 3_000_000, width);
-  const ci = -1_200_000 + idiv(py * 2_400_000, height);
+function escape(px: number, py: number, width: number, height: number, maxIter: number, zoom: number): number {
+  const spanRe = idiv(3_000_000, zoom);
+  const spanIm = idiv(2_400_000, zoom);
+  const cr = -2_000_000 + idiv(3_000_000 - spanRe, 2) + idiv(px * spanRe, width);
+  const ci = -1_200_000 + idiv(2_400_000 - spanIm, 2) + idiv(py * spanIm, height);
   let zr = 0;
   let zi = 0;
   let n = 0;
@@ -48,6 +50,7 @@ export function renderTile(
   width: number,
   height: number,
   maxIter: number,
+  zoom = 1,
   onProgress?: (fraction: number) => void,
 ): Uint8Array {
   const [x0, y0, x1, y1] = tileRect(index, cols, rows, width, height);
@@ -56,7 +59,7 @@ export function renderTile(
   const rowsHigh = Math.max(1, y1 - y0);
   for (let py = y0; py < y1; py += 1) {
     for (let px = x0; px < x1; px += 1) {
-      out[cursor] = escape(px, py, width, height, maxIter) & 255;
+      out[cursor] = escape(px, py, width, height, maxIter, zoom) & 255;
       cursor += 1;
     }
     onProgress?.((py - y0 + 1) / rowsHigh);
@@ -79,6 +82,7 @@ export function tileChecksum(
   width: number,
   height: number,
   maxIter: number,
+  zoom = 1,
 ): number {
-  return foldBytes(renderTile(index, cols, rows, width, height, maxIter));
+  return foldBytes(renderTile(index, cols, rows, width, height, maxIter, zoom));
 }

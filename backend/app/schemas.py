@@ -18,6 +18,7 @@ class SettingsIn(BaseModel):
     max_chunk: int = Field(ge=1_000, le=2_000_000)
     max_tasks_per_job: int = Field(ge=1, le=500)
     benchmark_iters: int = Field(ge=10_000, le=2_000_000)
+    max_inflight: int = Field(ge=1, le=4)
 
     @model_validator(mode="after")
     def timeout_covers_three_beats(self):
@@ -57,10 +58,11 @@ class JobCreate(BaseModel):
     kind: str = "hash_chain"
     total_units: int | None = Field(default=None, ge=1, le=100_000_000)
     chunk_size: int | None = Field(default=None, ge=1, le=2_000_000)
-    width: int | None = Field(default=None, ge=48, le=360)
-    height: int | None = Field(default=None, ge=48, le=360)
+    width: int | None = Field(default=None, ge=48, le=4096)
+    height: int | None = Field(default=None, ge=48, le=4096)
     max_iter: int | None = Field(default=None, ge=16, le=200)
-    tiles: int | None = Field(default=None, ge=1, le=200)
+    tiles: int | None = Field(default=None, ge=1, le=500)
+    zoom: int | None = Field(default=None, ge=1, le=16)
     quality: str | None = Field(default=None, max_length=16)
 
     @field_validator("kind")
@@ -102,6 +104,12 @@ class ResultIn(BaseModel):
     lease_token: str = Field(min_length=8, max_length=80)
     value: int = Field(ge=0, le=4_294_967_295)
     elapsed_ms: float = Field(ge=0, le=600_000)
+    pixels: str | None = Field(default=None, max_length=250_000)
+
+
+class DisconnectIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    worker_id: str = Field(min_length=8, max_length=32)
 
 
 class ReleaseIn(BaseModel):

@@ -24,7 +24,7 @@ def hash_chain(start: int, end: int, seed: int) -> int:
 # Fixed-point Mandelbrot. The same arithmetic is in frontend/src/mandelbrot.ts.
 # Integer division is floor division so Python and JavaScript match.
 SCALE = 1_000_000
-MAX_TILE_PIXELS = 8192
+MAX_TILE_PIXELS = 160_000
 
 
 def choose_grid(width: int, height: int, tiles: int, task_limit: int) -> tuple[int, int]:
@@ -52,9 +52,11 @@ def tile_rect(index: int, cols: int, rows: int, width: int, height: int) -> tupl
     )
 
 
-def escape(px: int, py: int, width: int, height: int, max_iter: int) -> int:
-    cr = -2_000_000 + (px * 3_000_000) // width
-    ci = -1_200_000 + (py * 2_400_000) // height
+def escape(px: int, py: int, width: int, height: int, max_iter: int, zoom: int = 1) -> int:
+    span_re = 3_000_000 // zoom
+    span_im = 2_400_000 // zoom
+    cr = -2_000_000 + (3_000_000 - span_re) // 2 + (px * span_re) // width
+    ci = -1_200_000 + (2_400_000 - span_im) // 2 + (py * span_im) // height
     zr = 0
     zi = 0
     n = 0
@@ -70,13 +72,30 @@ def escape(px: int, py: int, width: int, height: int, max_iter: int) -> int:
     return n
 
 
-def render_tile(index: int, cols: int, rows: int, width: int, height: int, max_iter: int) -> bytes:
+def render_tile(
+    index: int, cols: int, rows: int, width: int, height: int, max_iter: int, zoom: int = 1
+) -> bytes:
     x0, y0, x1, y1 = tile_rect(index, cols, rows, width, height)
     out = bytearray()
     for py in range(y0, y1):
         for px in range(x0, x1):
-            out.append(escape(px, py, width, height, max_iter) & 255)
+            out.append(escape(px, py, width, height, max_iter, zoom) & 255)
     return bytes(out)
+
+
+def spot_ok(
+    raw: bytes, index: int, cols: int, rows: int, width: int, height: int, max_iter: int, zoom: int = 1
+) -> bool:
+    x0, y0, x1, y1 = tile_rect(index, cols, rows, width, height)
+    span = x1 - x0
+    high = y1 - y0
+    if span <= 0 or high <= 0 or len(raw) != span * high:
+        return False
+    points = {(0, 0), (span - 1, 0), (0, high - 1), (span - 1, high - 1), (span // 2, high // 2)}
+    for sx, sy in points:
+        if raw[sy * span + sx] != (escape(x0 + sx, y0 + sy, width, height, max_iter, zoom) & 255):
+            return False
+    return True
 
 
 def fold_bytes(data: bytes) -> int:

@@ -14,6 +14,7 @@ const fields: { key: keyof Settings; label: string; hint: string; step?: string 
   { key: "max_chunk", label: "Max steps per hash-chain task", hint: "Caps how much the master has to recompute." },
   { key: "max_tasks_per_job", label: "Max tasks per job", hint: "Stops one job from creating an unbounded queue." },
   { key: "benchmark_iters", label: "Benchmark steps", hint: "A fixed hash chain run once after join. Not a CPU percentage." },
+  { key: "max_inflight", label: "Concurrent tasks per worker", hint: "How many leases one browser may hold at once. 1 to 4." },
 ];
 
 export function SettingsPanel({ data, masterToken, socketState, reload, reportError, onForget }: PanelProps) {

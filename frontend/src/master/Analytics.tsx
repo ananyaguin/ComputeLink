@@ -34,6 +34,16 @@ export function Analytics({ data }: PanelProps) {
       avgMs: row.tasks === 0 ? 0 : Math.round(row.ms / row.tasks),
       retries: row.retries,
     }));
+  const waits = data.tasks
+    .filter((task) => task.started_at)
+    .map((task) => Date.parse(task.started_at ?? "") - Date.parse(task.created_at))
+    .filter((ms) => Number.isFinite(ms) && ms >= 0);
+  const avgWait = waits.length === 0 ? null : Math.round(waits.reduce((sum, ms) => sum + ms, 0) / waits.length);
+  const failedAttempts = data.tasks.reduce(
+    (sum, task) =>
+      sum + task.attempts.filter((attempt) => attempt.status === "expired" || attempt.status === "rejected" || attempt.result_valid === false).length,
+    0,
+  );
   const jobs = data.jobs
     .filter((job) => job.completed_at)
     .map((job) => ({
@@ -57,9 +67,9 @@ export function Analytics({ data }: PanelProps) {
       <Chart title="Retry count" data={rows} dataKey="retries" color="#F5B942" empty="No rejected or expired attempts yet." />
       <Chart title="Job execution time (s)" data={jobs} dataKey="seconds" color="#A78BFA" empty="No job has completed yet." />
       <section className="rounded-2xl border border-line bg-card p-4 xl:col-span-2">
-        <h2 className="text-sm font-semibold">Scheduler comparison</h2>
+        <h2 className="text-sm font-semibold">Measured timing</h2>
         <p className="mt-2 text-sm text-muted">
-          Only eager claim has run. A comparison chart appears when a second strategy has measured results. Estimates on the AI Scheduler page are rule-based, not a trained model.
+          Average wait before a task started: {avgWait == null ? "no started tasks yet" : `${avgWait} ms`}. Failed or expired attempts: {failedAttempts}. Job bars above are wall-clock time for the distributed run. Use Measure local baseline on a Mandelbrot job to time the same parameters in this browser. Distributed time includes waiting and network transfer, so it is not always shorter.
         </p>
       </section>
     </div>

@@ -8,7 +8,8 @@ DEFAULT_DB = DATA_DIR / "swarm.db"
 
 WORK_DESCRIPTION = (
     "Each task is either a fixed 32-bit hash chain or one tile of a Mandelbrot image. "
-    "The steps run in a Web Worker on this device. The master recomputes every result. "
+    "The steps run in a Web Worker on this device. The coordinator checks a hash chain in full, "
+    "and checks a Mandelbrot tile by its checksum plus a sample of pixels. It stores the pixels this browser computed. "
     "Workers never download or run arbitrary code."
 )
 

@@ -54,12 +54,23 @@ export type JobParams = {
   max_iter: number;
   cols: number;
   rows: number;
+  zoom: number;
   quality: string;
+};
+
+export type ImageTile = {
+  index: number;
+  x0: number;
+  y0: number;
+  x1: number;
+  y1: number;
+  pixels: string;
+  worker_id: string | null;
 };
 
 export type Assembled =
   | { kind: "hash_chain"; chunks: { start: number; end: number; value: number }[] }
-  | { kind: "mandelbrot"; width: number; height: number; max_iter: number; image: string };
+  | { kind: "mandelbrot"; width: number; height: number; max_iter: number; zoom?: number; cols?: number; rows?: number };
 
 export type Job = {
   id: string;
@@ -124,6 +135,7 @@ export type Settings = {
   max_chunk: number;
   max_tasks_per_job: number;
   benchmark_iters: number;
+  max_inflight: number;
 };
 
 export type Config = {
@@ -177,6 +189,11 @@ export type ClaimedTask = {
   cols?: number;
   rows?: number;
   tile?: number;
+  zoom?: number;
+  x0?: number;
+  y0?: number;
+  x1?: number;
+  y1?: number;
 };
 
 export type Heartbeat = {
@@ -186,6 +203,8 @@ export type Heartbeat = {
   heartbeat_interval_s: number;
   session_status: SessionStatus;
   server_time: string;
+  max_inflight: number;
+  completed_tasks: number;
 };
 
 export type ResultAck = {

@@ -1,5 +1,6 @@
 """Coordinator flow checks. Run: python backend/test_flow.py"""
 
+import base64
 import json
 import os
 import subprocess
@@ -343,7 +344,7 @@ class SwarmFlowTest(unittest.TestCase):
         runner = (
             "import { tileChecksum } from './mandelbrot.ts';"
             "const spec = JSON.parse(process.argv[1]);"
-            "console.log(String(tileChecksum(spec.index, spec.cols, spec.rows, spec.width, spec.height, spec.maxIter)));"
+            "console.log(String(tileChecksum(spec.index, spec.cols, spec.rows, spec.width, spec.height, spec.maxIter, spec.zoom ?? 1)));"
         )
         spec = {"index": 0, "cols": 2, "rows": 2, "width": 48, "height": 48, "maxIter": 20}
         completed = subprocess.run(
@@ -356,6 +357,15 @@ class SwarmFlowTest(unittest.TestCase):
         self.assertEqual(completed.returncode, 0, completed.stderr)
         expected = fold_bytes(render_tile(0, 2, 2, 48, 48, 20))
         self.assertEqual(int(completed.stdout.strip()), expected)
+        zoomed = subprocess.run(
+            ["node", "--experimental-strip-types", "--input-type=module", "-e", runner, json.dumps({**spec, "zoom": 3})],
+            cwd=ROOT / "frontend" / "src",
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(zoomed.returncode, 0, zoomed.stderr)
+        self.assertEqual(int(zoomed.stdout.strip()), fold_bytes(render_tile(0, 2, 2, 48, 48, 20, 3)))
 
         created = self.client.post("/api/sessions", json={"name": "Image", "description": "Demo"}).json()
         sid = created["session"]["id"]
@@ -383,9 +393,10 @@ class SwarmFlowTest(unittest.TestCase):
         self.assertEqual(job.json()["params"]["cols"], 2)
         claim = self.client.post(f"/api/sessions/{sid}/tasks/claim", headers=wh).json()["task"]
         self.assertEqual(claim["kind"], "mandelbrot")
-        value = fold_bytes(
-            render_tile(claim["tile"], claim["cols"], claim["rows"], claim["width"], claim["height"], claim["max_iter"])
+        raw = render_tile(
+            claim["tile"], claim["cols"], claim["rows"], claim["width"], claim["height"], claim["max_iter"], claim["zoom"]
         )
+        value = fold_bytes(raw)
         done = self.client.post(
             f"/api/tasks/{claim['task_id']}/result",
             headers=wh,
@@ -394,9 +405,12 @@ class SwarmFlowTest(unittest.TestCase):
                 "lease_token": claim["lease_token"],
                 "value": value,
                 "elapsed_ms": 5,
+                "pixels": base64.b64encode(raw).decode(),
             },
         )
-        self.assertTrue(done.json()["valid"])
+        self.assertTrue(done.json()["valid"], done.text)
+        stored = self.client.get(f"/api/jobs/{job.json()['id']}/tiles", headers=mh).json()
+        self.assertEqual(stored[0]["pixels"], base64.b64encode(raw).decode())
         bad = (value + 3) % 4294967296
         other = self.client.post(f"/api/sessions/{sid}/tasks/claim", headers=wh).json()["task"]
         rejected = self.client.post(
@@ -410,6 +424,95 @@ class SwarmFlowTest(unittest.TestCase):
             },
         )
         self.assertFalse(rejected.json()["valid"])
+
+    def test_disconnect_requeues_unfinished_and_rejects_a_stale_result(self) -> None:
+        created = self.client.post("/api/sessions", json={"name": "Drop"}).json()
+        sid = created["session"]["id"]
+        master = created["master_token"]
+        mh = {"X-Master-Token": master}
+        self.client.post(f"/api/sessions/{sid}/start", headers=mh)
+        first = self._join(sid, token_from(created["join_url"]), "Ada")
+        second = self._join(sid, token_from(created["join_url"]), "Bea")
+        wh = {"X-Worker-Id": first["worker_id"], "X-Worker-Token": first["worker_token"]}
+        wh2 = {"X-Worker-Id": second["worker_id"], "X-Worker-Token": second["worker_token"]}
+        job = self.client.post(
+            f"/api/sessions/{sid}/jobs",
+            headers=mh,
+            json={"name": "Set", "kind": "mandelbrot", "width": 48, "height": 48, "max_iter": 20, "tiles": 4, "zoom": 1},
+        )
+        self.assertEqual(job.status_code, 200, job.text)
+        claim = self.client.post(f"/api/sessions/{sid}/tasks/claim", headers=wh).json()["task"]
+        blocked = self.client.post(f"/api/sessions/{sid}/tasks/claim", headers=wh).json()["task"]
+        self.assertIsNone(blocked)
+        raw = render_tile(claim["tile"], claim["cols"], claim["rows"], claim["width"], claim["height"], claim["max_iter"], 1)
+        finished = self.client.post(
+            f"/api/tasks/{claim['task_id']}/result",
+            headers=wh,
+            json={
+                "attempt_id": claim["attempt_id"],
+                "lease_token": claim["lease_token"],
+                "value": fold_bytes(raw),
+                "elapsed_ms": 3,
+                "pixels": base64.b64encode(raw).decode(),
+            },
+        )
+        self.assertTrue(finished.json()["valid"])
+        held = self.client.post(f"/api/sessions/{sid}/tasks/claim", headers=wh).json()["task"]
+        self.assertIsNotNone(held)
+        dropped = self.client.post(
+            f"/api/sessions/{sid}/test-disconnect",
+            headers=mh,
+            json={"worker_id": first["worker_id"]},
+        )
+        self.assertEqual(dropped.status_code, 200, dropped.text)
+        late = self.client.post(
+            f"/api/tasks/{held['task_id']}/result",
+            headers=wh,
+            json={
+                "attempt_id": held["attempt_id"],
+                "lease_token": held["lease_token"],
+                "value": 1,
+                "elapsed_ms": 1,
+                "pixels": base64.b64encode(bytes(16)).decode(),
+            },
+        )
+        self.assertEqual(late.status_code, 409)
+        statuses = {task["id"]: task["status"] for task in self._tasks(sid, master)}
+        self.assertEqual(statuses[claim["task_id"]], "COMPLETED")
+        self.assertEqual(statuses[held["task_id"]], "REQUEUED")
+        taken = self.client.post(f"/api/sessions/{sid}/tasks/claim", headers=wh2).json()["task"]
+        self.assertEqual(taken["task_id"], held["task_id"])
+        self.assertNotEqual(taken["lease_token"], held["lease_token"])
+        kinds = [event["kind"] for event in self._events(sid, master)]
+        self.assertIn("worker.disconnected", kinds)
+        self.assertIn("task.reassigned", kinds)
+
+    def test_retry_limit_fails_the_task(self) -> None:
+        created = self.client.post("/api/sessions", json={"name": "Retries"}).json()
+        sid = created["session"]["id"]
+        master = created["master_token"]
+        mh = {"X-Master-Token": master}
+        self.client.post(f"/api/sessions/{sid}/start", headers=mh)
+        prefs = self.client.get("/api/settings").json()
+        prefs["lease_s"] = 1
+        self.assertEqual(self.client.put(f"/api/sessions/{sid}/settings", headers=mh, json=prefs).status_code, 200)
+        joined = self._join(sid, token_from(created["join_url"]), "Ada")
+        wh = {"X-Worker-Id": joined["worker_id"], "X-Worker-Token": joined["worker_token"]}
+        self.client.post(
+            f"/api/sessions/{sid}/jobs",
+            headers=mh,
+            json={"name": "Once", "total_units": 10, "chunk_size": 10},
+        )
+        task_id = ""
+        for _ in range(5):
+            claim = self.client.post(f"/api/sessions/{sid}/tasks/claim", headers=wh).json()["task"]
+            self.assertIsNotNone(claim)
+            task_id = claim["task_id"]
+            advance(2)
+            self.client.post(f"/api/sessions/{sid}/recover", headers=mh)
+        row = next(task for task in self._tasks(sid, master) if task["id"] == task_id)
+        self.assertEqual(row["status"], "FAILED")
+        self.assertGreaterEqual(row["attempt_number"], 5)
 
     def _workers(self, session_id: str, master: str) -> list:
         response = self.client.get(

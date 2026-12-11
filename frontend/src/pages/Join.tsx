@@ -38,6 +38,7 @@ export function Join({ sessionId }: { sessionId: string }) {
   const [fraction, setFraction] = useState(0);
   const [benchmarkMs, setBenchmarkMs] = useState<number | null>(null);
   const [lastTaskMs, setLastTaskMs] = useState<number | null>(null);
+  const [completed, setCompleted] = useState(0);
   const credsRef = useRef(creds);
   credsRef.current = creds;
   const ctrl = useRef<{ pause: () => Promise<void>; resume: () => Promise<void>; leave: () => Promise<void> } | null>(null);
@@ -84,10 +85,12 @@ export function Join({ sessionId }: { sessionId: string }) {
     let alive = true;
     const state = {
       paused: false,
-      running: false,
+      benchmarking: false,
+      inflight: 0,
+      maxInflight: 1,
       sessionStatus: "created" as SessionStatus,
-      cancel: null as null | (() => void),
-      held: null as ClaimedTask | null,
+      cancels: [] as Array<() => void>,
+      held: [] as ClaimedTask[],
     };
 
     const push = (line: string) => {
@@ -100,6 +103,8 @@ export function Join({ sessionId }: { sessionId: string }) {
       if (!alive) return pulse.heartbeat_interval_s;
       state.sessionStatus = pulse.session_status;
       state.paused = pulse.status === "paused";
+      state.maxInflight = Math.max(1, pulse.max_inflight || 1);
+      setCompleted(pulse.completed_tasks || 0);
       setSessionStatus(pulse.session_status);
       setWorkerStatus(pulse.status);
       setParticipation(pulse.status === "paused" ? "paused" : "active");
@@ -115,7 +120,7 @@ export function Join({ sessionId }: { sessionId: string }) {
         await api.pause(active.workerId, active.workerToken);
         throw new Error("Stopped. This page only runs the built-in hash chain and Mandelbrot tiles.");
       }
-      state.held = task;
+      state.held.push(task);
       saveTask(active.workerId, task);
       if (alive) {
         setCurrent(task);
@@ -138,9 +143,16 @@ export function Join({ sessionId }: { sessionId: string }) {
           task.kind === "mandelbrot"
             ? runMandelbrot(task, onProgress)
             : runHashChain({ start: task.start, end: task.end, seed: task.seed }, onProgress);
-        state.cancel = handle.cancel;
+        state.cancels.push(handle.cancel);
         const result = await handle.promise;
-        const ack = await api.result(task, active.workerId, active.workerToken, result.value, result.elapsed_ms);
+        const ack = await api.result(
+          task,
+          active.workerId,
+          active.workerToken,
+          result.value,
+          result.elapsed_ms,
+          result.pixels,
+        );
         if (!alive) return;
         setLastTaskMs(result.elapsed_ms);
         push(
@@ -149,35 +161,47 @@ export function Join({ sessionId }: { sessionId: string }) {
             : `Result rejected: ${ack.reason}`,
         );
       } finally {
-        state.cancel = null;
-        state.held = null;
-        clearTask(active.workerId);
-        if (alive) setCurrent(null);
+        state.held = state.held.filter((item) => item.task_id !== task.task_id);
+        if (state.held.length === 0) {
+          clearTask(active.workerId);
+          if (alive) setCurrent(null);
+        }
       }
     };
 
+    const fail = (caught: unknown) => {
+      if (!alive || caught instanceof Cancelled) return;
+      if (caught instanceof ApiError && caught.status === 409) {
+        push("The coordinator moved this task on.");
+        return;
+      }
+      setError(caught instanceof Error ? caught.message : "The worker loop stopped.");
+    };
+
     const pump = async () => {
-      if (!alive || state.paused || state.running || state.sessionStatus !== "active") return;
-      state.running = true;
+      if (!alive || state.paused || state.benchmarking || state.sessionStatus !== "active") return;
+      if (state.inflight >= state.maxInflight) return;
+      state.inflight += 1;
       try {
         const claimed = await api.claim(active.sessionId, active.workerId, active.workerToken);
-        if (!alive || !claimed.task) return;
+        if (!alive || !claimed.task) {
+          state.inflight -= 1;
+          return;
+        }
         const claimedTask = claimed.task;
         push(
           claimedTask.kind === "mandelbrot"
-            ? `Claimed tile ${claimedTask.tile ?? claimedTask.start}.`
+            ? `Claimed tile ${claimedTask.tile ?? claimedTask.start} (${claimedTask.x0 ?? "?"},${claimedTask.y0 ?? "?"}).`
             : `Claimed ${claimedTask.start.toLocaleString()}–${claimedTask.end.toLocaleString()}.`,
         );
-        await execute(claimedTask);
+        void execute(claimedTask)
+          .catch(fail)
+          .finally(() => {
+            state.inflight -= 1;
+          });
       } catch (caught) {
-        if (!alive || caught instanceof Cancelled) return;
-        if (caught instanceof ApiError && caught.status === 409) {
-          push("The coordinator moved this task on.");
-          return;
-        }
-        setError(caught instanceof Error ? caught.message : "The worker loop stopped.");
-      } finally {
-        state.running = false;
+        state.inflight -= 1;
+        fail(caught);
       }
     };
 
@@ -186,14 +210,14 @@ export function Join({ sessionId }: { sessionId: string }) {
         await beat();
         if (!alive) return;
         if (!active.benchmarkDone) {
-          state.running = true;
+          state.benchmarking = true;
           push(`Running benchmark, ${active.benchmarkIters.toLocaleString()} steps.`);
           try {
             const sample = await runHashChain(
               { start: 0, end: active.benchmarkIters, seed: 1 },
               () => undefined,
             );
-            state.cancel = sample.cancel;
+            state.cancels.push(sample.cancel);
             const result = await sample.promise;
             await api.capabilities(active.workerId, active.workerToken, { benchmark_ms: result.elapsed_ms });
             const saved = { ...active, benchmarkDone: true, benchmarkMs: result.elapsed_ms };
@@ -204,18 +228,18 @@ export function Join({ sessionId }: { sessionId: string }) {
             }
             push(`Benchmark finished in ${formatMs(result.elapsed_ms)}.`);
           } finally {
-            state.running = false;
-            state.cancel = null;
+            state.benchmarking = false;
+            state.cancels = [];
           }
         }
         if (!alive) return;
         const savedTask = loadTask(active.workerId);
         if (savedTask) {
-          state.running = true;
+          state.inflight += 1;
           try {
             await execute(savedTask);
           } finally {
-            state.running = false;
+            state.inflight -= 1;
           }
         }
         await pump();
@@ -280,7 +304,8 @@ export function Join({ sessionId }: { sessionId: string }) {
     ctrl.current = {
       pause: async () => {
         state.paused = true;
-        state.cancel?.();
+        state.cancels.forEach((cancel) => cancel());
+        state.cancels = [];
         await api.pause(active.workerId, active.workerToken);
         clearTask(active.workerId);
         if (!alive) return;
@@ -300,7 +325,8 @@ export function Join({ sessionId }: { sessionId: string }) {
       },
       leave: async () => {
         state.paused = true;
-        state.cancel?.();
+        state.cancels.forEach((cancel) => cancel());
+        state.cancels = [];
         await api.leave(active.workerId, active.workerToken);
         clearTask(active.workerId);
         clearWorker(active.sessionId);
@@ -314,9 +340,8 @@ export function Join({ sessionId }: { sessionId: string }) {
     loop();
     return () => {
       alive = false;
-      const held = state.held;
-      state.cancel?.();
-      if (held) {
+      state.cancels.forEach((cancel) => cancel());
+      for (const held of state.held) {
         clearTask(active.workerId);
         void api.release(held, active.workerId, active.workerToken).catch(() => undefined);
       }
@@ -437,6 +462,8 @@ export function Join({ sessionId }: { sessionId: string }) {
         <Stat label="Device type" value={`${creds.deviceType}, inferred from the user agent`} />
         <Stat label="Benchmark" value={benchmarkMs == null ? "running or not stored" : formatMs(benchmarkMs)} />
         <Stat label="Last task" value={formatMs(lastTaskMs)} />
+        <Stat label="Completed tasks" value={String(completed)} />
+        <Stat label="Contribution" value={`${completed} verified task${completed === 1 ? "" : "s"}`} />
       </dl>
       <p className="mt-2 text-xs text-muted">
         These figures are what the browser reports or what this page measured. They are not CPU utilization or free RAM.
@@ -445,9 +472,9 @@ export function Join({ sessionId }: { sessionId: string }) {
         {current ? (
           <>
             <p className="text-sm">
-              Task {shortId(current.task_id)} ·{" "}
+              Task {shortId(current.task_id)} · {fraction > 0 ? "Calculating" : "Assigned"} ·{" "}
               {current.kind === "mandelbrot"
-                ? `tile ${current.tile ?? current.start}`
+                ? `tile ${current.x0 ?? 0},${current.y0 ?? 0} · ${Math.max(0, (current.x1 ?? 0) - (current.x0 ?? 0))}×${Math.max(0, (current.y1 ?? 0) - (current.y0 ?? 0))}`
                 : `steps ${current.start.toLocaleString()}–${current.end.toLocaleString()}`}
             </p>
             <div className="mt-2 h-2 rounded-full bg-panel">

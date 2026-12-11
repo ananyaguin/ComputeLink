@@ -7,7 +7,7 @@ export class Cancelled extends Error {
   }
 }
 
-export type RunResult = { value: number; elapsed_ms: number };
+export type RunResult = { value: number; elapsed_ms: number; pixels?: Uint8Array };
 
 export function runHashChain(
   task: { start: number; end: number; seed: number },
@@ -72,7 +72,13 @@ export function runMandelbrot(
   const promise = new Promise<RunResult>((resolve, reject) => {
     rejectPromise = reject;
     worker.onmessage = (event: MessageEvent) => {
-      const data = event.data as { type?: string; fraction?: number; value?: number; elapsed_ms?: number };
+      const data = event.data as {
+        type?: string;
+        fraction?: number;
+        value?: number;
+        elapsed_ms?: number;
+        pixels?: Uint8Array;
+      };
       if (data.type === "progress" && typeof data.fraction === "number") {
         onProgress(data.fraction);
         return;
@@ -80,7 +86,7 @@ export function runMandelbrot(
       if (data.type === "done" && typeof data.value === "number" && typeof data.elapsed_ms === "number") {
         settled = true;
         worker.terminate();
-        resolve({ value: data.value, elapsed_ms: data.elapsed_ms });
+        resolve({ value: data.value, elapsed_ms: data.elapsed_ms, pixels: data.pixels });
       }
     };
     worker.onerror = () => {
@@ -98,6 +104,7 @@ export function runMandelbrot(
     width: task.width,
     height: task.height,
     maxIter: task.max_iter,
+    zoom: task.zoom ?? 1,
   });
   return {
     promise,
@@ -108,4 +115,37 @@ export function runMandelbrot(
       rejectPromise(new Cancelled());
     },
   };
+}
+
+export function runLocalBaseline(spec: {
+  width: number;
+  height: number;
+  max_iter: number;
+  cols: number;
+  rows: number;
+  zoom?: number;
+}): Promise<number> {
+  const worker = new Worker(new URL("./compute.worker.ts", import.meta.url), { type: "module" });
+  return new Promise((resolve, reject) => {
+    worker.onmessage = (event: MessageEvent) => {
+      const data = event.data as { type?: string; elapsed_ms?: number };
+      if (data.type === "done" && typeof data.elapsed_ms === "number") {
+        worker.terminate();
+        resolve(data.elapsed_ms);
+      }
+    };
+    worker.onerror = () => {
+      worker.terminate();
+      reject(new Error("The local baseline failed."));
+    };
+    worker.postMessage({
+      kind: "baseline",
+      width: spec.width,
+      height: spec.height,
+      maxIter: spec.max_iter,
+      cols: spec.cols,
+      rows: spec.rows,
+      zoom: spec.zoom ?? 1,
+    });
+  });
 }

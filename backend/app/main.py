@@ -16,6 +16,7 @@ from .database import Base, SessionLocal, engine, get_db
 from .hub import bind_loop, hub
 from .schemas import (
     CapabilityIn,
+    DisconnectIn,
     JobCreate,
     JoinIn,
     ProgressIn,
@@ -30,6 +31,7 @@ from .services import (
     create_session,
     get_job,
     get_session,
+    job_tiles,
     get_task,
     heartbeat,
     join_info,
@@ -52,12 +54,14 @@ from .services import (
     settings_out,
     settings_row,
     submit_result,
+    test_disconnect,
     sweep_once,
     update_capabilities,
     update_settings,
 )
 
 MAX_BODY = 65_536
+RESULT_BODY = 400_000
 log = logging.getLogger("swarm")
 
 LAN_NOTE = (
@@ -79,6 +83,8 @@ def ensure_columns() -> None:
             conn.exec_driver_sql("ALTER TABLE jobs ADD COLUMN params_json TEXT")
         if "payload" not in names("task_results"):
             conn.exec_driver_sql("ALTER TABLE task_results ADD COLUMN payload TEXT")
+        if "max_inflight" not in names("settings"):
+            conn.exec_driver_sql("ALTER TABLE settings ADD COLUMN max_inflight INTEGER DEFAULT 1")
 
 
 def init_db() -> None:
@@ -131,14 +137,15 @@ app = FastAPI(
 @app.middleware("http")
 async def limit_payload(request: Request, call_next):
     if request.method in {"POST", "PUT", "PATCH"}:
+        limit = RESULT_BODY if request.url.path.endswith("/result") else MAX_BODY
         declared = request.headers.get("content-length")
-        if declared and declared.isdigit() and int(declared) > MAX_BODY:
+        if declared and declared.isdigit() and int(declared) > limit:
             return JSONResponse({"detail": "payload too large"}, status_code=413)
         size = 0
         chunks: list[bytes] = []
         async for chunk in request.stream():
             size += len(chunk)
-            if size > MAX_BODY:
+            if size > limit:
                 return JSONResponse({"detail": "payload too large"}, status_code=413)
             chunks.append(chunk)
         request._body = b"".join(chunks)
@@ -346,6 +353,15 @@ def read_job(
     return get_job(db, job_id, x_master_token)
 
 
+@app.get("/api/jobs/{job_id}/tiles", summary="Pixel tiles accepted from workers")
+def read_tiles(
+    job_id: str,
+    x_master_token: Annotated[str | None, Header()] = None,
+    db: DB = Depends(get_db),
+) -> list:
+    return job_tiles(db, job_id, x_master_token)
+
+
 @app.get("/api/sessions/{session_id}/tasks", summary="List tasks for a session")
 def read_tasks(
     session_id: str,
@@ -433,6 +449,16 @@ def post_recover(
     return recover(db, session_id, x_master_token)
 
 
+@app.post("/api/sessions/{session_id}/test-disconnect", summary="Test-only worker disconnect")
+def post_test_disconnect(
+    session_id: str,
+    body: DisconnectIn,
+    x_master_token: Annotated[str | None, Header()] = None,
+    db: DB = Depends(get_db),
+) -> dict:
+    return test_disconnect(db, session_id, x_master_token, body.worker_id)
+
+
 @app.get("/api/sessions/{session_id}/events", summary="Fetch recent coordinator events")
 def read_events(
     session_id: str,
@@ -452,6 +478,7 @@ async def session_socket(session_id: str, websocket: WebSocket) -> None:
         worker_id = socket_identity(session_id, raw)
         if worker_id:
             hub.worker_socket(worker_id, 1)
+            hub.track(worker_id, websocket)
             tracked = True
             await hub.broadcast(session_id, {"type": "changed", "scope": "workers"})
         await hub.register(session_id, websocket)
@@ -472,6 +499,7 @@ async def session_socket(session_id: str, websocket: WebSocket) -> None:
     finally:
         await hub.unregister(session_id, websocket)
         if tracked and worker_id:
+            hub.untrack(worker_id, websocket)
             hub.worker_socket(worker_id, -1)
             await hub.broadcast(session_id, {"type": "changed", "scope": "workers"})
 

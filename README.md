@@ -109,10 +109,22 @@ The suite covers join-token scope and expiry, heartbeat timeout, pause, verified
 | Progress / result / release | `POST /api/tasks/{id}/progress`, `/result`, `/release` |
 | Requeue | `POST /api/tasks/{id}/requeue` |
 | Recover leases | `POST /api/sessions/{id}/recover` |
+| Tile pixels | `GET /api/jobs/{id}/tiles` |
+| Test disconnect | `POST /api/sessions/{id}/test-disconnect` with `{worker_id}` |
 | Events | `GET /api/sessions/{id}/events` |
 | Live updates | WebSocket `/ws/{id}`, first message is `{role, master_token}` or `{role, worker_id, worker_token}` |
 
-Request bodies are limited to 64 KB. Join links expire (default 12 hours) and only work for the session that issued them.
+Most request bodies are limited to 64 KB. A task result may be up to 400 KB so a Mandelbrot tile can carry its pixels. Join links expire (default 12 hours) and only work for the session that issued them.
+
+## Multi-device Mandelbrot demo
+
+1. Start the coordinator and the dashboard with the commands above. Allow Node and Python through the macOS firewall.
+2. On the master computer, open the dashboard, create a session, and press Start.
+3. On each other device, open the join link or scan the QR code. Confirm the consent checkbox and join. Four browsers can join the same session. `localhost` only works on the master computer.
+4. In Job Management, start a Mandelbrot job. The demo defaults are 480×360, zoom 1, 80 iterations, and 12 tiles. A 4000×4000 image fits in 100 tiles; each tile must stay within 160,000 pixels.
+5. Each worker calculates its own tile in a Web Worker and sends the pixels back. The job card paints those pixels and can download a PNG. The coordinator checks the checksum and a sample of pixels. It does not draw the image itself.
+6. To show recovery, either close one worker tab or use **Simulate Worker Disconnect** on Failure Recovery. That button is a test operation. Completed tiles stay completed. Unfinished tiles return to the queue, and another browser can claim them.
+7. The event feed records assignment, completion, disconnect, lease expiry, requeue, and reassignment. Analytics shows measured task times and how long tasks waited to be assigned. **Measure local baseline** on the job card times the same parameters in the master browser. Distributed wall time includes waiting and network transfer, so it is not always shorter.
 
 ## Environment
 

@@ -24,6 +24,9 @@ export function Tasks({ data, now }: PanelProps) {
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap gap-2">
+        <span className="rounded-full border border-line bg-card px-3 py-1 text-xs text-muted">
+          Reassigned {data.tasks.filter((task) => task.attempt_number > 1).length}
+        </span>
         {ORDER.map((status) => (
           <span key={status} className="rounded-full border border-line bg-card px-3 py-1 text-xs text-muted">
             <span className={`mr-1.5 inline-block h-2 w-2 rounded-full ${swatch[status]}`} />

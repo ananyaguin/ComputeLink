@@ -13,9 +13,11 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session as DB
 
 from . import clock, models
-from .compute import MAX_TILE_PIXELS, choose_grid, fold_bytes, hash_chain, render_tile, tile_rect
+from .compute import MAX_TILE_PIXELS, choose_grid, fold_bytes, hash_chain, spot_ok, tile_rect
 from .config import CONSENT_TEXT, WORK_DESCRIPTION, frontend_port, host_for_url, lan_ip
-from .hub import hub, publish
+from .hub import close_worker, hub, publish
+
+MAX_ATTEMPTS = 5
 
 # ponytail: one process lock around coordinator writes. SQLite already has one
 # writer; this also keeps claim/lease races ordered. Split by session if this
@@ -248,6 +250,7 @@ def settings_out(row: models.Settings) -> dict:
         "max_chunk": row.max_chunk,
         "max_tasks_per_job": row.max_tasks_per_job,
         "benchmark_iters": row.benchmark_iters,
+        "max_inflight": row.max_inflight,
     }
 
 
@@ -538,6 +541,8 @@ def heartbeat(db: DB, worker_id: str, token: str | None) -> dict:
             "heartbeat_interval_s": prefs.heartbeat_interval_s,
             "session_status": session.status,
             "server_time": iso(current),
+            "max_inflight": prefs.max_inflight,
+            "completed_tasks": _completed_count(db, worker.id),
         }
 
 
@@ -615,6 +620,7 @@ def update_settings(db: DB, session_id: str, master_token: str | None, body) -> 
         row.max_chunk = body.max_chunk
         row.max_tasks_per_job = body.max_tasks_per_job
         row.benchmark_iters = body.benchmark_iters
+        row.max_inflight = body.max_inflight
         log_event(db, session_id, "settings.updated", "Coordinator settings updated")
         db.commit()
         publish(session_id, "session")
@@ -668,6 +674,7 @@ def create_job(db: DB, session_id: str, master_token: str | None, body) -> dict:
                 "width": body.width,
                 "height": body.height,
                 "max_iter": body.max_iter,
+                "zoom": body.zoom or 1,
                 "cols": cols,
                 "rows": rows,
                 "quality": body.quality or "standard",
@@ -795,7 +802,8 @@ def _expire_task(db: DB, task: models.Task, current, reason: str) -> None:
     if attempt is not None and attempt.status in {"assigned", "running"}:
         attempt.status = "expired"
         attempt.finished_at = current
-    task.status = "REQUEUED"
+    limited = task.attempt_number >= MAX_ATTEMPTS
+    task.status = "FAILED" if limited else "REQUEUED"
     task.assigned_worker_id = None
     task.lease_token = None
     task.lease_expires_at = None
@@ -803,13 +811,24 @@ def _expire_task(db: DB, task: models.Task, current, reason: str) -> None:
     job = db.get(models.Job, task.job_id)
     session_id = job.session_id if job is not None else ""
     if session_id:
-        log_event(
-            db,
-            session_id,
-            "task.requeued",
-            f"Task {task.id[:8]} requeued ({reason})",
-            "warn",
-        )
+        if "lease expired" in reason:
+            log_event(db, session_id, "lease.expired", f"Lease expired for task {task.id[:8]}", "warn")
+        if limited:
+            log_event(
+                db,
+                session_id,
+                "task.failed",
+                f"Task {task.id[:8]} reached the retry limit ({reason})",
+                "warn",
+            )
+        else:
+            log_event(
+                db,
+                session_id,
+                "task.requeued",
+                f"Task {task.id[:8]} requeued ({reason})",
+                "warn",
+            )
 
 
 def _release_worker_tasks(db: DB, worker: models.Worker, current, reason: str) -> None:
@@ -862,6 +881,9 @@ def _claim_payload(task: models.Task, attempt: models.TaskAttempt, job: models.J
     }
     if job.kind == "mandelbrot" and job.params_json:
         params = json.loads(job.params_json)
+        x0, y0, x1, y1 = tile_rect(
+            task.start_unit, int(params["cols"]), int(params["rows"]), int(params["width"]), int(params["height"])
+        )
         payload.update(
             {
                 "width": params["width"],
@@ -869,7 +891,12 @@ def _claim_payload(task: models.Task, attempt: models.TaskAttempt, job: models.J
                 "max_iter": params["max_iter"],
                 "cols": params["cols"],
                 "rows": params["rows"],
+                "zoom": int(params.get("zoom", 1)),
                 "tile": task.start_unit,
+                "x0": x0,
+                "y0": y0,
+                "x1": x1,
+                "y1": y1,
             }
         )
     return payload
@@ -890,28 +917,33 @@ def claim_task(db: DB, session_id: str, worker_id: str, token: str | None) -> di
         reconnected = touch(worker, current)
         if reconnected:
             log_event(db, session.id, "worker.online", f"{worker.display_name} heartbeat resumed")
-        existing = db.scalar(
-            select(models.Task)
+        live = db.scalars(
+            select(models.Task).where(
+                models.Task.assigned_worker_id == worker.id,
+                models.Task.status.in_(("ASSIGNED", "RUNNING")),
+            )
+        ).all()
+        for existing in live:
+            if (
+                existing.lease_expires_at is None
+                or existing.lease_expires_at < current
+                or not existing.lease_token
+            ):
+                _expire_task(db, existing, current, "lease expired")
+                _refresh_job(db, _job_for_task(db, existing))
+        held = db.scalar(
+            select(func.count())
+            .select_from(models.Task)
             .where(
                 models.Task.assigned_worker_id == worker.id,
                 models.Task.status.in_(("ASSIGNED", "RUNNING")),
             )
-            .order_by(models.Task.created_at)
         )
-        if existing is not None:
-            if (
-                existing.lease_expires_at is not None
-                and existing.lease_expires_at >= current
-                and existing.lease_token
-            ):
-                attempt = _latest_attempt(db, existing)
-                if attempt is None:
-                    raise HTTPException(status_code=409, detail="assignment is missing its attempt")
-                db.commit()
-                publish(session.id, "tasks")
-                return {"task": _claim_payload(existing, attempt, _job_for_task(db, existing))}
-            _expire_task(db, existing, current, "lease expired")
-            _refresh_job(db, _job_for_task(db, existing))
+        if int(held or 0) >= max(1, prefs.max_inflight):
+            db.commit()
+            if reconnected:
+                publish(session.id, "workers")
+            return {"task": None}
         task = db.scalar(
             select(models.Task)
             .join(models.Job, models.Job.id == models.Task.job_id)
@@ -930,11 +962,12 @@ def claim_task(db: DB, session_id: str, worker_id: str, token: str | None) -> di
         attempt = _assign(db, task, worker, prefs, current)
         if job.status == "queued":
             job.status = "running"
+        again = task.attempt_number > 1
         log_event(
             db,
             session.id,
-            "task.assigned",
-            f"Task {task.id[:8]} assigned to {worker.display_name}",
+            "task.reassigned" if again else "task.assigned",
+            f"Task {task.id[:8]} {'reassigned' if again else 'assigned'} to {worker.display_name}",
         )
         db.commit()
         publish(session.id, "tasks")
@@ -991,25 +1024,6 @@ def report_progress(db: DB, task_id: str, worker_id: str, token: str | None, bod
         return {"ok": True, "status": task.status, "lease_expires_at": iso(task.lease_expires_at)}
 
 
-def _stitch_image(params: dict, tiles: list[tuple[int, bytes]]) -> str:
-    width = int(params["width"])
-    height = int(params["height"])
-    cols = int(params["cols"])
-    rows = int(params["rows"])
-    buf = bytearray(width * height)
-    for index, raw in tiles:
-        x0, y0, x1, y1 = tile_rect(index, cols, rows, width, height)
-        span = x1 - x0
-        if len(raw) != span * (y1 - y0):
-            raise HTTPException(status_code=500, detail="verified tile has the wrong size")
-        cursor = 0
-        for py in range(y0, y1):
-            start = py * width + x0
-            buf[start : start + span] = raw[cursor : cursor + span]
-            cursor += span
-    return base64.b64encode(buf).decode()
-
-
 def _refresh_job(db: DB, job: models.Job) -> None:
     tasks = db.scalars(
         select(models.Task).where(models.Task.job_id == job.id).order_by(models.Task.start_unit)
@@ -1021,19 +1035,19 @@ def _refresh_job(db: DB, job: models.Job) -> None:
     if all(status == "COMPLETED" for status in statuses):
         if job.kind == "mandelbrot":
             params = json.loads(job.params_json or "{}")
-            tiles: list[tuple[int, bytes]] = []
             for task in tasks:
                 result = db.get(models.TaskResult, task.result_id) if task.result_id else None
                 if result is None or not result.valid or not result.payload:
                     raise HTTPException(status_code=500, detail="completed task is missing a valid result")
-                tiles.append((task.start_unit, base64.b64decode(result.payload)))
             job.assembled_json = json.dumps(
                 {
                     "kind": "mandelbrot",
                     "width": params["width"],
                     "height": params["height"],
                     "max_iter": params["max_iter"],
-                    "image": _stitch_image(params, tiles),
+                    "zoom": params.get("zoom", 1),
+                    "cols": params["cols"],
+                    "rows": params["rows"],
                 }
             )
         else:
@@ -1078,19 +1092,25 @@ def submit_result(db: DB, task_id: str, worker_id: str, token: str | None, body)
             reason = "" if valid else "result did not match the hash chain"
         elif job.kind == "mandelbrot":
             params = json.loads(job.params_json or "{}")
-            raw = render_tile(
-                task.start_unit,
-                int(params["cols"]),
-                int(params["rows"]),
-                int(params["width"]),
-                int(params["height"]),
-                int(params["max_iter"]),
-            )
-            expected = fold_bytes(raw)
-            valid = body.value == expected
-            reason = "" if valid else "result did not match the Mandelbrot tile"
-            if valid:
-                payload_text = base64.b64encode(raw).decode()
+            cols = int(params["cols"])
+            rows = int(params["rows"])
+            width = int(params["width"])
+            height = int(params["height"])
+            max_iter = int(params["max_iter"])
+            zoom = int(params.get("zoom", 1))
+            raw = _decode_pixels(getattr(body, "pixels", None))
+            x0, y0, x1, y1 = tile_rect(task.start_unit, cols, rows, width, height)
+            valid = False
+            reason = "tile pixels are missing or the wrong size"
+            if raw is not None and len(raw) == (x1 - x0) * (y1 - y0):
+                if fold_bytes(raw) != body.value:
+                    reason = "checksum does not match the tile pixels"
+                elif not spot_ok(raw, task.start_unit, cols, rows, width, height, max_iter, zoom):
+                    reason = "sampled pixels do not match the Mandelbrot tile"
+                else:
+                    valid = True
+                    reason = ""
+                    payload_text = base64.b64encode(raw).decode()
         else:
             raise HTTPException(status_code=400, detail="unsupported job kind")
         result = models.TaskResult(
@@ -1219,7 +1239,7 @@ def sweep_once() -> dict:
                         db,
                         worker.session_id,
                         "worker.offline",
-                        f"{worker.display_name} marked offline after heartbeat timeout",
+                        f"Worker disconnected: {worker.display_name} missed the heartbeat timeout",
                         "warn",
                     )
                     changed.add(worker.session_id)
@@ -1262,3 +1282,84 @@ def recover(db: DB, session_id: str, master_token: str | None) -> dict:
         "workers_marked_offline": counts["workers_marked_offline"],
         "tasks_requeued": counts["tasks_requeued"],
     }
+
+
+def _completed_count(db: DB, worker_id: str) -> int:
+    count = db.scalar(
+        select(func.count())
+        .select_from(models.TaskAttempt)
+        .where(
+            models.TaskAttempt.worker_id == worker_id,
+            models.TaskAttempt.status == "completed",
+        )
+    )
+    return int(count or 0)
+
+
+def _decode_pixels(text: str | None) -> bytes | None:
+    if not text:
+        return None
+    try:
+        return base64.b64decode(text, validate=True)
+    except Exception:
+        return None
+
+
+def job_tiles(db: DB, job_id: str, master_token: str | None) -> list[dict]:
+    job = db.get(models.Job, job_id)
+    if job is None:
+        raise HTTPException(status_code=404, detail="job not found")
+    require_master(db, job.session_id, master_token)
+    if job.kind != "mandelbrot" or not job.params_json:
+        return []
+    params = json.loads(job.params_json)
+    cols = int(params["cols"])
+    rows = int(params["rows"])
+    width = int(params["width"])
+    height = int(params["height"])
+    tasks = db.scalars(
+        select(models.Task).where(models.Task.job_id == job.id).order_by(models.Task.start_unit)
+    ).all()
+    tiles = []
+    for task in tasks:
+        if task.status != "COMPLETED" or not task.result_id:
+            continue
+        result = db.get(models.TaskResult, task.result_id)
+        if result is None or not result.valid or not result.payload:
+            continue
+        x0, y0, x1, y1 = tile_rect(task.start_unit, cols, rows, width, height)
+        tiles.append(
+            {
+                "index": task.start_unit,
+                "x0": x0,
+                "y0": y0,
+                "x1": x1,
+                "y1": y1,
+                "pixels": result.payload,
+                "worker_id": task.assigned_worker_id,
+            }
+        )
+    return tiles
+
+
+def test_disconnect(db: DB, session_id: str, master_token: str | None, worker_id: str) -> dict:
+    with lock:
+        require_master(db, session_id, master_token)
+        worker = db.get(models.Worker, worker_id)
+        if worker is None or worker.session_id != session_id or worker.left_at is not None:
+            raise HTTPException(status_code=404, detail="worker not found")
+        current = clock.now()
+        worker.connected = False
+        _release_worker_tasks(db, worker, current, "test disconnect")
+        log_event(
+            db,
+            session_id,
+            "worker.disconnected",
+            f"Test disconnect for {worker.display_name}. This is a test operation, not a hardware failure.",
+            "warn",
+        )
+        db.commit()
+        publish(session_id, "all")
+        status = worker_status(worker)
+    close_worker(worker_id)
+    return {"ok": True, "worker_id": worker_id, "status": status}
