@@ -8,6 +8,7 @@ Workers never send tasks to each other. The browser never downloads executable c
 
 - **Master UI** (`/`): create a session, share a LAN join URL, start and stop the session, watch workers, create jobs, and inspect tasks.
 - **Worker UI** (`/join/{sessionId}?token=...`): consent, register, heartbeat, benchmark, claim tasks, and run them in a Web Worker.
+- **Prediction service** (optional FastAPI on port 8001): suitability, duration, and unavailability estimates. It does not assign tasks. The coordinator on port 8000 still uses eager claim. See `ai-service/README.md`. There is no Java or MySQL module in this repository.
 - **Coordinator** (FastAPI on port 8000): SQLite via SQLAlchemy, REST for every mutation, WebSockets for live refresh. The browser calls `http://<page-host>:8000` directly. `localhost` on the master becomes `127.0.0.1`. Another device uses the same host it opened, on port 8000. Task rows carry a lease and an attempt token. A result is stored only when the attempt is still current and the value matches a server-side recompute.
 - A worker is marked offline only after the heartbeat timeout (default 15 seconds, at least three intervals), not after one missed beat.
 - Join links use this Mac’s LAN address and the port the page is actually open on. They are not hardcoded to one IP or to port 5173.
@@ -140,4 +141,4 @@ Deleting `backend/data/swarm.db` resets local data. Run uvicorn with one worker 
 
 ## Scheduler
 
-The **AI Scheduler** page describes the current policy: eager claim. There is no trained model. Benchmark, task time, and reliability figures are measured. A rule-based duration estimate is labeled as such.
+The **AI Scheduler** page describes the current policy: eager claim. The optional prediction service can recommend a worker and explain the heuristic. That recommendation is labeled as not applied. A trained model appears only after `POST /v1/train` succeeds. Benchmark, task time, and reliability figures on the same page are measured.

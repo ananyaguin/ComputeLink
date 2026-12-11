@@ -69,7 +69,7 @@ export function Analytics({ data }: PanelProps) {
       <section className="rounded-2xl border border-line bg-card p-4 xl:col-span-2">
         <h2 className="text-sm font-semibold">Measured timing</h2>
         <p className="mt-2 text-sm text-muted">
-          Average wait before a task started: {avgWait == null ? "no started tasks yet" : `${avgWait} ms`}. Failed or expired attempts: {failedAttempts}. Job bars above are wall-clock time for the distributed run. Use Measure local baseline on a Mandelbrot job to time the same parameters in this browser. Distributed time includes waiting and network transfer, so it is not always shorter.
+          Average wait before a task started: {avgWait == null ? "no started tasks yet" : `${avgWait} ms`}. Failed or expired attempts: {failedAttempts}. Job bars above are wall-clock time for the distributed run. Use Measure local baseline on a Mandelbrot job to time the same parameters in this browser. Distributed time includes waiting and network transfer, so it is not always shorter. Round-robin and AI-assisted times are not charted here: no recorded comparison runs are stored.
         </p>
       </section>
     </div>

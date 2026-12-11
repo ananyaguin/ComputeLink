@@ -8,6 +8,13 @@ export function backendOrigin(): string {
   return `${proto}//${name}:${port}`;
 }
 
+export function aiOrigin(): string {
+  const configured = import.meta.env.VITE_AI_PORT;
+  const port = typeof configured === "string" && configured.length > 0 ? configured : "8001";
+  const http = backendOrigin();
+  return http.replace(/:\d+$/, `:${port}`);
+}
+
 export function backendWs(sessionId: string): string {
   const http = backendOrigin();
   const proto = http.startsWith("https:") ? "wss:" : "ws:";

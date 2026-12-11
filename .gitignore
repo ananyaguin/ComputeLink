@@ -2,6 +2,7 @@
 __pycache__/
 *.pyc
 backend/data/
+ai-service/data/
 *.db
 *.db-wal
 *.db-shm
