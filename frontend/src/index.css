@@ -1,0 +1,56 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: "Segoe UI", "Avenir Next", ui-sans-serif, sans-serif;
+  --font-mono: "SFMono-Regular", ui-monospace, monospace;
+  --color-ink: #0b1220;
+  --color-panel: #111827;
+  --color-card: #172235;
+  --color-elevated: #1e2d43;
+  --color-line: rgb(158 173 196 / 0.16);
+  --color-text: #f1f5fc;
+  --color-muted: #9eadc4;
+  --color-accent: #42bfff;
+  --color-cyan: #22d3ee;
+  --color-violet: #a78bfa;
+  --color-ok: #3ddc97;
+  --color-warn: #f5b942;
+  --color-bad: #f07178;
+}
+
+html,
+body,
+#root {
+  min-height: 100%;
+}
+
+body {
+  margin: 0;
+  background: #0b1220;
+  color: #f1f5fc;
+}
+
+::selection {
+  background: #42bfff;
+  color: #0b1220;
+}
+
+@keyframes live-pulse {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.4;
+  }
+}
+
+.live-dot {
+  animation: live-pulse 2.2s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .live-dot {
+    animation: none;
+  }
+}

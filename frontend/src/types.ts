@@ -1,0 +1,211 @@
+export type TaskStatus =
+  | "PENDING"
+  | "ASSIGNED"
+  | "RUNNING"
+  | "COMPLETED"
+  | "FAILED"
+  | "REQUEUED";
+
+export type SessionStatus = "created" | "active" | "stopped";
+export type WorkerStatus = "online" | "paused" | "offline" | "left";
+export type JobStatus = "queued" | "running" | "completed" | "needs_attention";
+
+export type Session = {
+  id: string;
+  name: string;
+  description: string;
+  status: SessionStatus;
+  created_at: string;
+  started_at: string | null;
+  stopped_at: string | null;
+  join_token_expires_at: string;
+  connected_workers: number;
+  available_workers: number;
+  paused_workers: number;
+  offline_workers: number;
+  left_workers: number;
+  job_count: number;
+  task_counts: Record<TaskStatus, number>;
+};
+
+export type Worker = {
+  id: string;
+  session_id: string;
+  display_name: string;
+  status: WorkerStatus;
+  socket_connected: boolean;
+  paused: boolean;
+  missed_heartbeats: number;
+  last_seen_at: string;
+  joined_at: string;
+  left_at: string | null;
+  browser: string;
+  device_type: string;
+  user_agent: string;
+  hardware_concurrency: number | null;
+  device_memory_gb: number | null;
+  benchmark_ms: number | null;
+  last_task_ms: number | null;
+};
+
+export type JobParams = {
+  width: number;
+  height: number;
+  max_iter: number;
+  cols: number;
+  rows: number;
+  quality: string;
+};
+
+export type Assembled =
+  | { kind: "hash_chain"; chunks: { start: number; end: number; value: number }[] }
+  | { kind: "mandelbrot"; width: number; height: number; max_iter: number; image: string };
+
+export type Job = {
+  id: string;
+  session_id: string;
+  name: string;
+  kind: string;
+  status: JobStatus;
+  total_units: number;
+  chunk_size: number;
+  seed: number;
+  params: JobParams | null;
+  task_count: number;
+  completed_tasks: number;
+  failed_tasks: number;
+  created_at: string;
+  completed_at: string | null;
+  assembled: Assembled | null;
+};
+
+export type Attempt = {
+  id: string;
+  worker_id: string;
+  attempt_number: number;
+  status: string;
+  started_at: string;
+  finished_at: string | null;
+  result_valid: boolean | null;
+  result_value: number | null;
+  elapsed_ms: number | null;
+  reason: string | null;
+};
+
+export type Task = {
+  id: string;
+  job_id: string;
+  status: TaskStatus;
+  assigned_worker_id: string | null;
+  attempt_number: number;
+  lease_expires_at: string | null;
+  start_unit: number;
+  end_unit: number;
+  created_at: string;
+  started_at: string | null;
+  completed_at: string | null;
+  result_id: string | null;
+  attempts: Attempt[];
+};
+
+export type EventLog = {
+  id: number;
+  level: string;
+  kind: string;
+  message: string;
+  created_at: string;
+};
+
+export type Settings = {
+  heartbeat_interval_s: number;
+  heartbeat_timeout_s: number;
+  lease_s: number;
+  join_token_ttl_hours: number;
+  max_chunk: number;
+  max_tasks_per_job: number;
+  benchmark_iters: number;
+};
+
+export type Config = {
+  lan_ip: string;
+  frontend_port: number;
+  backend_port: number;
+  note: string;
+};
+
+export type CreatedSession = {
+  session: Session;
+  master_token: string;
+  join_url: string;
+  lan_ip: string;
+  join_token_expires_at: string;
+};
+
+export type JoinInfo = {
+  session_id: string;
+  name: string;
+  status: SessionStatus;
+  work_description: string;
+  consent: string;
+  connected_workers: number;
+  join_token_expires_at: string;
+};
+
+export type JoinResult = {
+  worker_id: string;
+  worker_token: string;
+  display_name: string;
+  session_status: SessionStatus;
+  heartbeat_interval_s: number;
+  benchmark_iters: number;
+};
+
+export type ClaimedTask = {
+  task_id: string;
+  job_id: string;
+  attempt_id: string;
+  attempt_number: number;
+  lease_token: string;
+  lease_expires_at: string;
+  kind: string;
+  start: number;
+  end: number;
+  seed: number;
+  width?: number;
+  height?: number;
+  max_iter?: number;
+  cols?: number;
+  rows?: number;
+  tile?: number;
+};
+
+export type Heartbeat = {
+  ok: boolean;
+  status: WorkerStatus;
+  missed_heartbeats: number;
+  heartbeat_interval_s: number;
+  session_status: SessionStatus;
+  server_time: string;
+};
+
+export type ResultAck = {
+  valid: boolean;
+  status: string;
+  task_id: string;
+  reason: string;
+};
+
+export type RecoverAck = {
+  workers_marked_offline: number;
+  tasks_requeued: number;
+};
+
+export type DashboardData = {
+  session: Session;
+  workers: Worker[];
+  jobs: Job[];
+  tasks: Task[];
+  events: EventLog[];
+  settings: Settings;
+  config: Config;
+};

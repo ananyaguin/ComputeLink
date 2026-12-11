@@ -1,0 +1,200 @@
+import { useState } from "react";
+import { QRCodeSVG } from "qrcode.react";
+import { api } from "../api";
+import { ago, shortId, until } from "../format";
+import { shareJoinUrl } from "../origin";
+import { saveMaster } from "../storage";
+import { Button, Card, Empty, Metric, Pill } from "../ui";
+import type { PanelProps } from "./props";
+
+export function Overview({ data, now, masterToken, joinUrl, reload, setJoinUrl, reportError }: PanelProps) {
+  const [pending, setPending] = useState("");
+  const [copied, setCopied] = useState(false);
+  const [help, setHelp] = useState(false);
+  const { session, events, config, jobs, workers } = data;
+  const shared = shareJoinUrl(joinUrl, config.lan_ip);
+  const activeJobs = jobs.filter((job) => job.status === "queued" || job.status === "running").length;
+  const completed = session.task_counts.COMPLETED ?? 0;
+  const running = (session.task_counts.RUNNING ?? 0) + (session.task_counts.ASSIGNED ?? 0);
+  const pendingTasks = (session.task_counts.PENDING ?? 0) + (session.task_counts.REQUEUED ?? 0);
+  const liveWorkers = workers.filter((worker) => worker.status === "online" || worker.status === "paused");
+
+  async function run(name: string, action: () => Promise<void>) {
+    setPending(name);
+    try {
+      await action();
+      await reload();
+    } catch (error) {
+      reportError(error instanceof Error ? error.message : "The request failed.");
+    } finally {
+      setPending("");
+    }
+  }
+
+  async function copyLink() {
+    try {
+      await navigator.clipboard.writeText(shared);
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 1500);
+    } catch {
+      reportError("Clipboard permission was denied. Select the link and copy it.");
+    }
+  }
+
+  async function rotate() {
+    await run("rotate", async () => {
+      const next = await api.rotateJoin(session.id, masterToken);
+      setJoinUrl(next.join_url);
+      saveMaster({ sessionId: session.id, masterToken, joinUrl: next.join_url });
+    });
+  }
+
+  return (
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <div className="flex items-center gap-2">
+            <h2 className="text-xl font-semibold">{session.name}</h2>
+            <Pill value={session.status} />
+          </div>
+          <p className="mt-1 font-mono text-xs text-muted">{shortId(session.id)}</p>
+          {session.description ? <p className="mt-1 text-sm text-muted">{session.description}</p> : null}
+        </div>
+        <div className="flex gap-2">
+          <Button
+            disabled={pending !== "" || session.status === "active"}
+            onClick={() => void run("start", () => api.start(session.id, masterToken).then(() => undefined))}
+          >
+            Start
+          </Button>
+          <Button
+            tone="ghost"
+            disabled={pending !== "" || session.status === "stopped"}
+            onClick={() => void run("stop", () => api.stop(session.id, masterToken).then(() => undefined))}
+          >
+            Stop
+          </Button>
+        </div>
+      </div>
+
+      <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+        <Metric label="Connected Workers" value={session.connected_workers} hint="Online or paused" />
+        <Metric label="Available Workers" value={session.available_workers} hint="Ready to claim" />
+        <Metric label="Active Jobs" value={activeJobs} hint={`${session.job_count} total`} />
+        <Metric label="Completed Tasks" value={completed} hint="Verified by the coordinator" />
+      </div>
+
+      <div className="grid gap-4 lg:grid-cols-2">
+        <Card title="Live Computing Activity">
+          <dl className="grid grid-cols-3 gap-3 text-sm">
+            <div>
+              <dt className="text-xs text-muted">Running</dt>
+              <dd className="mt-1 text-lg font-semibold tabular-nums text-cyan">{running}</dd>
+            </div>
+            <div>
+              <dt className="text-xs text-muted">Pending</dt>
+              <dd className="mt-1 text-lg font-semibold tabular-nums">{pendingTasks}</dd>
+            </div>
+            <div>
+              <dt className="text-xs text-muted">Completed</dt>
+              <dd className="mt-1 text-lg font-semibold tabular-nums text-ok">{completed}</dd>
+            </div>
+          </dl>
+          {jobs.length === 0 ? (
+            <p className="mt-4 text-sm text-muted">No jobs yet. Create one in Job Management.</p>
+          ) : (
+            <ul className="mt-4 space-y-3">
+              {jobs.slice(0, 4).map((job) => {
+                const pct = job.task_count === 0 ? 0 : Math.round((job.completed_tasks / job.task_count) * 100);
+                return (
+                  <li key={job.id}>
+                    <div className="flex items-center justify-between gap-3 text-sm">
+                      <span>{job.name}</span>
+                      <span className="text-xs text-muted">
+                        {job.completed_tasks}/{job.task_count}
+                      </span>
+                    </div>
+                    <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-ink">
+                      <div className="h-full rounded-full bg-accent" style={{ width: `${pct}%` }} />
+                    </div>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </Card>
+
+        <Card title="Worker Network">
+          {liveWorkers.length === 0 ? (
+            <p className="text-sm text-muted">No devices are in the heartbeat window.</p>
+          ) : (
+            <ul className="space-y-2">
+              {liveWorkers.map((worker) => (
+                <li key={worker.id} className="flex items-center justify-between gap-3 rounded-xl bg-elevated/50 px-3 py-2">
+                  <span className="flex items-center gap-2 text-sm">
+                    <span className={`h-2 w-2 rounded-full ${worker.status === "online" ? "live-dot bg-ok" : "bg-warn"}`} />
+                    {worker.display_name}
+                  </span>
+                  <Pill value={worker.status} />
+                </li>
+              ))}
+            </ul>
+          )}
+        </Card>
+      </div>
+
+      <Card title="Invite Computing Nodes">
+        {shared ? (
+          <div className="grid items-center gap-4 md:grid-cols-[auto_minmax(0,1fr)]">
+            <div className="w-fit rounded-xl bg-white p-2">
+              <QRCodeSVG value={shared} size={148} bgColor="#ffffff" fgColor="#0B1220" level="M" />
+            </div>
+            <div className="min-w-0">
+              <p className="break-all font-mono text-xs text-muted">{shared}</p>
+              <div className="mt-3 flex flex-wrap gap-2">
+                <Button onClick={() => void copyLink()}>{copied ? "Copied" : "Copy Link"}</Button>
+                <Button tone="ghost" disabled={pending !== ""} onClick={() => void rotate()}>
+                  Regenerate Link
+                </Button>
+                <Button tone="ghost" onClick={() => setHelp((open) => !open)}>
+                  Network help
+                </Button>
+              </div>
+              <p className="mt-3 text-xs text-muted">Expires {until(session.join_token_expires_at, now)}.</p>
+              <p className="mt-1 text-sm">
+                {session.connected_workers === 0
+                  ? "Waiting for devices to connect"
+                  : session.connected_workers === 1
+                    ? "1 device connected"
+                    : `${session.connected_workers} devices connected`}
+              </p>
+              {help ? <p className="mt-2 max-w-xl text-xs leading-5 text-muted">{config.note} The full address and ports are in Settings.</p> : null}
+            </div>
+          </div>
+        ) : (
+          <div>
+            <Empty title="No join link in this browser." body="Regenerate a link. The previous token stops working." />
+            <Button className="mt-3" disabled={pending !== ""} onClick={() => void rotate()}>
+              Regenerate Link
+            </Button>
+          </div>
+        )}
+      </Card>
+
+      <Card title="Recent activity">
+        {events.length === 0 ? (
+          <p className="text-sm text-muted">Joins, jobs, and results show up here.</p>
+        ) : (
+          <ul className="space-y-2">
+            {events.slice(0, 8).map((event) => (
+              <li key={event.id} className="flex gap-3 text-sm">
+                <time className="w-16 shrink-0 text-xs text-muted">{ago(event.created_at, now)}</time>
+                <span className={event.level === "warn" ? "text-warn" : ""}>{event.message}</span>
+              </li>
+            ))}
+          </ul>
+        )}
+      </Card>
+    </div>
+  );
+}

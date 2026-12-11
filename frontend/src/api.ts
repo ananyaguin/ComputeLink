@@ -1,0 +1,221 @@
+import { backendOrigin } from "./origin";
+import type {
+  ClaimedTask,
+  Config,
+  CreatedSession,
+  DashboardData,
+  EventLog,
+  Heartbeat,
+  Job,
+  JoinInfo,
+  JoinResult,
+  RecoverAck,
+  ResultAck,
+  Session,
+  Settings,
+  Task,
+  Worker,
+} from "./types";
+
+export class ApiError extends Error {
+  status: number;
+
+  constructor(status: number, message: string) {
+    super(message);
+    this.name = "ApiError";
+    this.status = status;
+  }
+}
+
+function messageFrom(body: unknown, fallback: string): string {
+  if (!body || typeof body !== "object" || !("detail" in body)) return fallback;
+  const detail = (body as { detail: unknown }).detail;
+  if (typeof detail === "string") return detail;
+  if (Array.isArray(detail)) {
+    return detail
+      .map((item) => {
+        if (item && typeof item === "object" && "msg" in item && typeof item.msg === "string") {
+          return item.msg;
+        }
+        return "invalid input";
+      })
+      .join("; ");
+  }
+  return fallback;
+}
+
+type Options = {
+  method?: string;
+  token?: string;
+  tokenHeader?: string;
+  body?: unknown;
+};
+
+function unreachable(): ApiError {
+  return new ApiError(
+    0,
+    `The coordinator is unreachable at ${backendOrigin()}. Start the backend and allow that port on this network.`,
+  );
+}
+
+async function request<T>(path: string, options: Options = {}): Promise<T> {
+  const headers = new Headers();
+  if (options.body !== undefined) headers.set("Content-Type", "application/json");
+  if (options.token && options.tokenHeader) headers.set(options.tokenHeader, options.token);
+  let response: Response;
+  try {
+    response = await fetch(`${backendOrigin()}${path}`, {
+      method: options.method ?? "GET",
+      headers,
+      body: options.body === undefined ? undefined : JSON.stringify(options.body),
+    });
+  } catch {
+    throw unreachable();
+  }
+  if (!response.ok) {
+    let payload: unknown = null;
+    try {
+      payload = await response.json();
+    } catch {
+      payload = null;
+    }
+    throw new ApiError(response.status, messageFrom(payload, response.statusText || "request failed"));
+  }
+  return (await response.json()) as T;
+}
+
+function master(token: string) {
+  return { token, tokenHeader: "X-Master-Token" };
+}
+
+async function workerRequest<T>(path: string, workerId: string, token: string, options: Options = {}): Promise<T> {
+  const headers = new Headers();
+  headers.set("X-Worker-Token", token);
+  headers.set("X-Worker-Id", workerId);
+  if (options.body !== undefined) headers.set("Content-Type", "application/json");
+  let response: Response;
+  try {
+    response = await fetch(`${backendOrigin()}${path}`, {
+      method: options.method ?? "POST",
+      headers,
+      body: options.body === undefined ? undefined : JSON.stringify(options.body),
+    });
+  } catch {
+    throw unreachable();
+  }
+  if (!response.ok) {
+    let payload: unknown = null;
+    try {
+      payload = await response.json();
+    } catch {
+      payload = null;
+    }
+    throw new ApiError(response.status, messageFrom(payload, response.statusText || "request failed"));
+  }
+  return (await response.json()) as T;
+}
+
+export const api = {
+  health: () => request<{ ok: boolean }>("/api/health"),
+  config: () => request<Config>("/api/config"),
+  settings: () => request<Settings>("/api/settings"),
+  createSession: (name: string, description: string) =>
+    request<CreatedSession>("/api/sessions", { method: "POST", body: { name, description } }),
+  session: (sessionId: string, token: string) =>
+    request<Session>(`/api/sessions/${sessionId}`, master(token)),
+  start: (sessionId: string, token: string) =>
+    request<Session>(`/api/sessions/${sessionId}/start`, { method: "POST", ...master(token) }),
+  stop: (sessionId: string, token: string) =>
+    request<Session>(`/api/sessions/${sessionId}/stop`, { method: "POST", ...master(token) }),
+  rotateJoin: (sessionId: string, token: string) =>
+    request<{ join_url: string; lan_ip: string; join_token_expires_at: string }>(
+      `/api/sessions/${sessionId}/join-token`,
+      { method: "POST", ...master(token) },
+    ),
+  workers: (sessionId: string, token: string) =>
+    request<Worker[]>(`/api/sessions/${sessionId}/workers`, master(token)),
+  jobs: (sessionId: string, token: string) =>
+    request<Job[]>(`/api/sessions/${sessionId}/jobs`, master(token)),
+  createJob: (sessionId: string, token: string, body: Record<string, unknown>) =>
+    request<Job>(`/api/sessions/${sessionId}/jobs`, { method: "POST", ...master(token), body }),
+  tasks: (sessionId: string, token: string) =>
+    request<Task[]>(`/api/sessions/${sessionId}/tasks`, master(token)),
+  events: (sessionId: string, token: string) =>
+    request<EventLog[]>(`/api/sessions/${sessionId}/events`, master(token)),
+  saveSettings: (sessionId: string, token: string, body: Settings) =>
+    request<Settings>(`/api/sessions/${sessionId}/settings`, { method: "PUT", ...master(token), body }),
+  requeue: (taskId: string, token: string) =>
+    request<Task>(`/api/tasks/${taskId}/requeue`, { method: "POST", ...master(token) }),
+  recover: (sessionId: string, token: string) =>
+    request<RecoverAck>(`/api/sessions/${sessionId}/recover`, { method: "POST", ...master(token) }),
+  joinInfo: (sessionId: string, token: string) =>
+    request<JoinInfo>(`/api/sessions/${sessionId}/join-info`, {
+      token,
+      tokenHeader: "X-Join-Token",
+    }),
+  join: (sessionId: string, body: Record<string, unknown>) =>
+    request<JoinResult>(`/api/sessions/${sessionId}/join`, { method: "POST", body }),
+  heartbeat: (workerId: string, token: string) =>
+    request<Heartbeat>(`/api/workers/${workerId}/heartbeat`, {
+      method: "POST",
+      token,
+      tokenHeader: "X-Worker-Token",
+    }),
+  capabilities: (workerId: string, token: string, body: Record<string, unknown>) =>
+    request<Worker>(`/api/workers/${workerId}/capabilities`, {
+      method: "POST",
+      token,
+      tokenHeader: "X-Worker-Token",
+      body,
+    }),
+  pause: (workerId: string, token: string) =>
+    request<Worker>(`/api/workers/${workerId}/pause`, {
+      method: "POST",
+      token,
+      tokenHeader: "X-Worker-Token",
+    }),
+  resume: (workerId: string, token: string) =>
+    request<Worker>(`/api/workers/${workerId}/resume`, {
+      method: "POST",
+      token,
+      tokenHeader: "X-Worker-Token",
+    }),
+  leave: (workerId: string, token: string) =>
+    request<Worker>(`/api/workers/${workerId}/leave`, {
+      method: "POST",
+      token,
+      tokenHeader: "X-Worker-Token",
+    }),
+  claim: (sessionId: string, workerId: string, token: string) =>
+    workerRequest<{ task: ClaimedTask | null }>(`/api/sessions/${sessionId}/tasks/claim`, workerId, token),
+  progress: (task: ClaimedTask, workerId: string, token: string, fraction: number) =>
+    workerRequest<{ ok: boolean; status: string }>(`/api/tasks/${task.task_id}/progress`, workerId, token, {
+      body: { attempt_id: task.attempt_id, lease_token: task.lease_token, fraction },
+    }),
+  result: (task: ClaimedTask, workerId: string, token: string, value: number, elapsedMs: number) =>
+    workerRequest<ResultAck>(`/api/tasks/${task.task_id}/result`, workerId, token, {
+      body: {
+        attempt_id: task.attempt_id,
+        lease_token: task.lease_token,
+        value,
+        elapsed_ms: elapsedMs,
+      },
+    }),
+  release: (task: ClaimedTask, workerId: string, token: string) =>
+    workerRequest<{ ok: boolean }>(`/api/tasks/${task.task_id}/release`, workerId, token, {
+      body: { attempt_id: task.attempt_id, lease_token: task.lease_token },
+    }),
+};
+
+export async function loadDashboard(sessionId: string, token: string): Promise<DashboardData> {
+  const [session, workers, jobs, tasks, events, settings, config] = await Promise.all([
+    api.session(sessionId, token),
+    api.workers(sessionId, token),
+    api.jobs(sessionId, token),
+    api.tasks(sessionId, token),
+    api.events(sessionId, token),
+    api.settings(),
+    api.config(),
+  ]);
+  return { session, workers, jobs, tasks, events, settings, config };
+}

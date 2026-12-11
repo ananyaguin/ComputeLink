@@ -1,0 +1,80 @@
+import { useState } from "react";
+import { ago, formatMs, shortId } from "../format";
+import { Button, Card, Empty, Pill } from "../ui";
+import type { Worker } from "../types";
+import type { PanelProps } from "./props";
+
+function memory(worker: Worker): string {
+  if (worker.device_memory_gb == null) return "not reported";
+  return `${worker.device_memory_gb} GB hint`;
+}
+
+export function Fleet({ data, now }: PanelProps) {
+  const [openId, setOpenId] = useState<string | null>(null);
+  if (data.workers.length === 0) {
+    return (
+      <Empty
+        title="No workers have joined."
+        body="Share the invite from Overview. A device appears here only after that person consents and joins."
+      />
+    );
+  }
+
+  return (
+    <div className="grid gap-3 lg:grid-cols-2">
+      {data.workers.map((worker) => {
+        const assigned = data.tasks.filter(
+          (task) => task.assigned_worker_id === worker.id && (task.status === "ASSIGNED" || task.status === "RUNNING"),
+        ).length;
+        const completed = data.tasks.filter((task) =>
+          task.attempts.some((attempt) => attempt.worker_id === worker.id && attempt.result_valid),
+        ).length;
+        const open = openId === worker.id;
+        return (
+          <Card key={worker.id}>
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <p className="font-medium">{worker.display_name}</p>
+                <p className="font-mono text-xs text-muted">{shortId(worker.id)}</p>
+              </div>
+              <Pill value={worker.status} />
+            </div>
+            <dl className="mt-3 grid grid-cols-2 gap-x-3 gap-y-2 text-sm">
+              <Fact label="Device" value={worker.device_type} />
+              <Fact label="Browser" value={worker.browser || "—"} />
+              <Fact label="CPU cores hint" value={worker.hardware_concurrency == null ? "not reported" : String(worker.hardware_concurrency)} />
+              <Fact label="Memory hint" value={memory(worker)} />
+              <Fact label="Benchmark" value={formatMs(worker.benchmark_ms)} />
+              <Fact label="Last heartbeat" value={ago(worker.last_seen_at, now)} />
+              <Fact label="Current tasks" value={String(assigned)} />
+              <Fact label="Completed tasks" value={String(completed)} />
+            </dl>
+            <p className="mt-3 text-xs text-muted">Core and memory figures are browser capability hints, not utilization or free RAM.</p>
+            <div className="mt-3 flex gap-2">
+              <Button tone="ghost" onClick={() => setOpenId(open ? null : worker.id)}>
+                {open ? "Hide details" : "View details"}
+              </Button>
+            </div>
+            {open ? (
+              <div className="mt-3 space-y-1 rounded-xl bg-ink/50 p-3 text-xs text-muted">
+                <p>Socket {worker.socket_connected ? "open" : "closed"} · missed beats {worker.missed_heartbeats}</p>
+                <p>Joined {ago(worker.joined_at, now)}{worker.left_at ? ` · left ${ago(worker.left_at, now)}` : ""}</p>
+                <p>Last measured task {formatMs(worker.last_task_ms)}</p>
+                <p>Pause and resume stay on the worker device. This console cannot impersonate that browser.</p>
+              </div>
+            ) : null}
+          </Card>
+        );
+      })}
+    </div>
+  );
+}
+
+function Fact({ label, value }: { label: string; value: string }) {
+  return (
+    <div>
+      <dt className="text-xs text-muted">{label}</dt>
+      <dd>{value}</dd>
+    </div>
+  );
+}
