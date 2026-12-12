@@ -38,7 +38,7 @@ public class EventLog {
     @Column(name = "created_at", nullable = false)
     private LocalDateTime createdAt;
 
-    protected EventLog() {
+    public EventLog() {
     }
 
     public Integer getId() {

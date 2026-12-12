@@ -45,7 +45,7 @@ public class Session {
     @Column(name = "stopped_at")
     private LocalDateTime stoppedAt;
 
-    protected Session() {
+    public Session() {
     }
 
     public String getId() {
