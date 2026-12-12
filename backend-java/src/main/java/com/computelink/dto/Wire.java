@@ -235,7 +235,18 @@ public final class Wire {
     ) {
     }
 
-    public record ConfigView(String lanIp, int frontendPort, int backendPort, String note) {
+    public record ConfigView(String lanIp, int frontendPort, int backendPort, String note, String scheduler) {
+    }
+
+    public record ScheduleReport(
+            String scheduler,
+            int tasks,
+            int completed,
+            int failed,
+            int retried,
+            Double averageElapsedMs,
+            String note
+    ) {
     }
 
     public record EventView(int id, String level, String kind, String message, String createdAt) {

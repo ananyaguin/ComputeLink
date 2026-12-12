@@ -27,6 +27,8 @@ import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
@@ -37,10 +39,12 @@ import org.springframework.web.server.ResponseStatusException;
 @Service
 public class TaskService {
 
+    private static final Logger log = LoggerFactory.getLogger(TaskService.class);
     private static final TypeReference<Map<String, Object>> MAP = new TypeReference<>() {
     };
 
     private final CoordinatorKit kit;
+    private final AiAdvisor advisor;
     private final TaskRepository tasks;
     private final TaskAttemptRepository attempts;
     private final TaskResultRepository results;
@@ -59,9 +63,11 @@ public class TaskService {
             WorkerRepository workers,
             WorkerTelemetryRepository telemetry,
             EventLogRepository eventLogs,
-            ObjectMapper json
+            ObjectMapper json,
+            AiAdvisor advisor
     ) {
         this.kit = kit;
+        this.advisor = advisor;
         this.tasks = tasks;
         this.attempts = attempts;
         this.results = results;
@@ -102,8 +108,55 @@ public class TaskService {
                 .toList();
     }
 
+    @Transactional(readOnly = true)
+    public Wire.ScheduleReport scheduleReport(String sessionId, String masterToken) {
+        kit.requireMaster(sessionId, masterToken);
+        List<Task> rows = tasks.findByJob_Session_IdOrderByCreatedAtAscStartUnitAsc(sessionId);
+        int completed = 0;
+        int failed = 0;
+        int retried = 0;
+        for (Task task : rows) {
+            if (Task.COMPLETED.equals(task.getStatus())) {
+                completed += 1;
+            }
+            if (Task.FAILED.equals(task.getStatus())) {
+                failed += 1;
+            }
+            if (task.getAttemptNumber() > 1) {
+                retried += 1;
+            }
+        }
+        List<String> ids = rows.stream().map(Task::getId).toList();
+        double sum = 0;
+        int counted = 0;
+        if (!ids.isEmpty()) {
+            List<String> attemptIds = attempts.findByTask_IdInOrderByAttemptNumberAsc(ids).stream()
+                    .filter(attempt -> TaskAttempt.COMPLETED.equals(attempt.getStatus()))
+                    .map(TaskAttempt::getId)
+                    .toList();
+            if (!attemptIds.isEmpty()) {
+                for (TaskResult result : results.findByAttempt_IdIn(attemptIds)) {
+                    if (result.isValid()) {
+                        sum += result.getElapsedMs();
+                        counted += 1;
+                    }
+                }
+            }
+        }
+        return new Wire.ScheduleReport(
+                advisor.mode(),
+                rows.size(),
+                completed,
+                failed,
+                retried,
+                counted == 0 ? null : sum / counted,
+                "Figures are for this session and the active scheduler only. They are not a speedup comparison."
+        );
+    }
+
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public Wire.ClaimView claim(String sessionId, String workerId, String token) {
+        long started = System.nanoTime();
         if (workerId == null || workerId.isBlank()) {
             throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "invalid worker token");
         }
@@ -134,9 +187,53 @@ public class TaskService {
             kit.publish(session.getId(), "workers");
             return new Wire.ClaimView(null);
         }
+        String mode = advisor.mode();
+        String order = "oldest";
+        String why = "Eager claim assigns the oldest pending task to the worker that asks.";
+        if ("rule".equals(mode) || "ai".equals(mode)) {
+            order = Schedule.ruleOrder(worker.getBenchmarkMs());
+            why = Schedule.ruleReason(worker.getBenchmarkMs());
+        }
+        if ("ai".equals(mode)) {
+            Task hinted = tasks.findFirstByJob_Session_IdAndStatusInOrderByCreatedAtAscStartUnitAsc(
+                    session.getId(),
+                    List.of(Task.PENDING, Task.REQUEUED)
+            ).orElse(null);
+            List<Worker> sessionWorkers = workers.findBySession_IdOrderByJoinedAtAsc(session.getId());
+            boolean otherAvailable = sessionWorkers.stream()
+                    .anyMatch(other -> !other.getId().equals(worker.getId()) && AiAdvisor.available(other));
+            if (hinted != null) {
+                // ponytail: the worker row stays locked during this 300ms call. Move it before the lock if claim latency matters.
+                AiAdvisor.Advice advice = advisor.advise(
+                        worker,
+                        sessionWorkers,
+                        hinted.getId(),
+                        hinted.getJob().getKind(),
+                        hinted.getEndUnit() - hinted.getStartUnit(),
+                        prefs.getBenchmarkIters(),
+                        otherAvailable,
+                        held
+                );
+                if (advice.usable() && advice.withhold()) {
+                    kit.log(session, "schedule.withheld", "strategy=ai; " + advice.reason());
+                    kit.publish(session.getId(), "tasks");
+                    return new Wire.ClaimView(null);
+                }
+                if (advice.usable()) {
+                    order = "oldest";
+                    why = advice.reason();
+                } else {
+                    why = advice.reason() + " " + why;
+                }
+            }
+        }
         Task task = null;
         for (int pass = 0; pass < 5 && task == null; pass++) {
-            List<String> next = tasks.lockNextClaimableId(session.getId());
+            List<String> next = switch (order) {
+                case "smallest" -> tasks.lockSmallestClaimableId(session.getId());
+                case "largest" -> tasks.lockLargestClaimableId(session.getId());
+                default -> tasks.lockNextClaimableId(session.getId());
+            };
             if (next.isEmpty()) {
                 break;
             }
@@ -158,9 +255,10 @@ public class TaskService {
         kit.log(
                 session,
                 again ? "task.reassigned" : "task.assigned",
-                "Task " + task.getId().substring(0, 8) + (again ? " reassigned" : " assigned") + " to " + worker.getDisplayName()
+                "strategy=" + mode + "; " + why
         );
         kit.publish(session.getId(), "tasks");
+        log.info("claim session={} task={} ms={}", session.getId(), task.getId().substring(0, 8), (System.nanoTime() - started) / 1_000_000);
         return new Wire.ClaimView(payload(task, attempt, job));
     }
 

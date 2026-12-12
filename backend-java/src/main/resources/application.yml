@@ -29,12 +29,14 @@ spring:
 computelink:
   sweep-enabled: true
   sweep-ms: 2000
+  scheduler: ${COMPUTELINK_SCHEDULER:eager}
+  ai-url: ${COMPUTELINK_AI_URL:http://127.0.0.1:8001}
 
 management:
   endpoints:
     web:
       exposure:
-        include: health,info
+        include: health,info,metrics
   endpoint:
     health:
       show-details: always

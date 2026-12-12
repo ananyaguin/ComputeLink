@@ -58,6 +58,7 @@ public class SessionService {
     private final TaskRepository tasks;
     private final EventLogRepository events;
     private final CoordinatorKit kit;
+    private final AiAdvisor advisor;
     private final SecureRandom random = new SecureRandom();
 
     public SessionService(
@@ -66,7 +67,8 @@ public class SessionService {
             JobRepository jobs,
             TaskRepository tasks,
             EventLogRepository events,
-            CoordinatorKit kit
+            CoordinatorKit kit,
+            AiAdvisor advisor
     ) {
         this.sessions = sessions;
         this.workers = workers;
@@ -74,6 +76,7 @@ public class SessionService {
         this.tasks = tasks;
         this.events = events;
         this.kit = kit;
+        this.advisor = advisor;
     }
 
     @Transactional
@@ -184,7 +187,8 @@ public class SessionService {
                 kit.backendPort(),
                 "Share the join URL that uses this LAN address. localhost only opens on the master computer. "
                         + "Other devices must be on the same Wi-Fi. Set SWARM_LAN_IP if the detected address is not your Wi-Fi interface. "
-                        + "Allow incoming connections for Node if macOS asks."
+                        + "Allow incoming connections for Node if macOS asks.",
+                advisor.mode()
         );
     }
 

@@ -1,0 +1,173 @@
+package com.computelink.service;
+
+import com.computelink.domain.Worker;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.stereotype.Component;
+
+@Component
+public class AiAdvisor {
+
+    private static final Logger log = LoggerFactory.getLogger(AiAdvisor.class);
+
+    private final HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofMillis(300)).build();
+    private final ObjectMapper json;
+    private final String aiUrl;
+    private final String scheduler;
+
+    public AiAdvisor(
+            ObjectMapper json,
+            @Value("${computelink.ai-url:http://127.0.0.1:8001}") String aiUrl,
+            @Value("${computelink.scheduler:eager}") String scheduler
+    ) {
+        this.json = json;
+        this.aiUrl = aiUrl;
+        this.scheduler = Schedule.normalize(scheduler);
+    }
+
+    public String mode() {
+        return scheduler;
+    }
+
+    public Advice advise(
+            Worker claimant,
+            List<Worker> others,
+            String taskId,
+            String kind,
+            int units,
+            int benchmarkIters,
+            boolean otherAvailable,
+            int inflight
+    ) {
+        try {
+            Map<String, Object> body = new LinkedHashMap<>();
+            List<Map<String, Object>> workers = new ArrayList<>();
+            workers.add(workerRow(claimant, true, inflight));
+            for (Worker other : others) {
+                if (!other.getId().equals(claimant.getId())) {
+                    workers.add(workerRow(other, available(other), 0));
+                }
+            }
+            body.put("workers", workers);
+            body.put("tasks", List.of(Map.of(
+                    "id", taskId,
+                    "kind", kind,
+                    "status", "PENDING",
+                    "units", units
+            )));
+            body.put("history", List.of());
+            body.put("benchmark_iters", benchmarkIters);
+            HttpRequest request = HttpRequest.newBuilder(URI.create(aiUrl + "/v1/allocate/recommend"))
+                    .timeout(Duration.ofMillis(300))
+                    .header("Content-Type", "application/json")
+                    .POST(HttpRequest.BodyPublishers.ofString(json.writeValueAsString(body)))
+                    .build();
+            HttpResponse<String> response = http.send(request, HttpResponse.BodyHandlers.ofString());
+            if (response.statusCode() != 200) {
+                log.info("prediction service status {}", response.statusCode());
+                return Advice.fallback("Prediction service returned HTTP " + response.statusCode() + ".");
+            }
+            return parse(response.body(), claimant.getId(), otherAvailable);
+        } catch (Exception exception) {
+            log.info("prediction service unavailable");
+            return Advice.fallback("Prediction service unavailable.");
+        }
+    }
+
+    public Advice parse(String body, String workerId, boolean otherAvailable) {
+        try {
+            JsonNode root = json.readTree(body);
+            JsonNode rows = root.get("workers");
+            if (rows == null || !rows.isArray()) {
+                return Advice.fallback("Prediction response did not include workers.");
+            }
+            String recommended = text(root.get("recommended_worker_id"));
+            JsonNode self = null;
+            JsonNode chosen = null;
+            for (JsonNode row : rows) {
+                String id = text(row.get("worker_id"));
+                if (workerId.equals(id)) {
+                    self = row;
+                }
+                if (recommended != null && recommended.equals(id)) {
+                    chosen = row;
+                }
+            }
+            if (self == null) {
+                return Advice.fallback("Prediction response omitted the claiming worker.");
+            }
+            Double predicted = number(self.get("predicted_ms"));
+            Double risk = number(self.get("failure_risk"));
+            Double suitability = number(self.get("suitability"));
+            if (predicted == null || predicted < 0 || predicted > 3_600_000
+                    || risk == null || risk < 0 || risk > 1
+                    || suitability == null || suitability < 0 || suitability > 1) {
+                return Advice.fallback("Prediction values were missing or outside the accepted range.");
+            }
+            Double mine = number(self.get("expected_ms"));
+            Double theirs = chosen == null ? null : number(chosen.get("expected_ms"));
+            if (recommended != null && !recommended.equals(workerId) && otherAvailable && mine != null && theirs != null && mine > theirs) {
+                return new Advice(
+                        true,
+                        true,
+                        "AI recommended another available worker at " + theirs + " ms versus " + mine + " ms, so this claim waits."
+                );
+            }
+            String waiting = recommended != null && !recommended.equals(workerId)
+                    ? " No other available worker is in the session, so this worker takes the oldest task."
+                    : "";
+            return new Advice(true, false, "AI predicted " + predicted + " ms for this worker." + waiting);
+        } catch (Exception exception) {
+            return Advice.fallback("Prediction response was not usable.");
+        }
+    }
+
+    private static Map<String, Object> workerRow(Worker worker, boolean available, int inflight) {
+        Map<String, Object> row = new LinkedHashMap<>();
+        row.put("id", worker.getId());
+        row.put("available", available);
+        row.put("benchmark_ms", worker.getBenchmarkMs());
+        row.put("inflight", inflight);
+        row.put("missed_heartbeats", worker.getMissedHeartbeats());
+        row.put("recent_failures", 0);
+        row.put("disconnect_count", 0);
+        return row;
+    }
+
+    static boolean available(Worker worker) {
+        return worker.getLeftAt() == null && worker.isConnected() && !worker.isPaused();
+    }
+
+    private static String text(JsonNode node) {
+        if (node == null || node.isNull()) {
+            return null;
+        }
+        String value = node.asText();
+        return value.isBlank() ? null : value;
+    }
+
+    private static Double number(JsonNode node) {
+        if (node == null || node.isNull() || !node.isNumber()) {
+            return null;
+        }
+        return node.doubleValue();
+    }
+
+    public record Advice(boolean usable, boolean withhold, String reason) {
+        static Advice fallback(String reason) {
+            return new Advice(false, false, reason);
+        }
+    }
+}

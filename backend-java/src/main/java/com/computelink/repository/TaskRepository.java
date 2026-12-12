@@ -39,6 +39,28 @@ public interface TaskRepository extends JpaRepository<Task, String> {
             """, nativeQuery = true)
     List<String> lockNextClaimableId(@Param("sessionId") String sessionId);
 
+    @Query(value = """
+            SELECT t.id FROM tasks t
+            INNER JOIN jobs j ON j.id = t.job_id
+            WHERE j.session_id = :sessionId
+              AND t.status IN ('PENDING', 'REQUEUED')
+            ORDER BY (t.end_unit - t.start_unit), t.created_at, t.start_unit
+            LIMIT 1
+            FOR UPDATE
+            """, nativeQuery = true)
+    List<String> lockSmallestClaimableId(@Param("sessionId") String sessionId);
+
+    @Query(value = """
+            SELECT t.id FROM tasks t
+            INNER JOIN jobs j ON j.id = t.job_id
+            WHERE j.session_id = :sessionId
+              AND t.status IN ('PENDING', 'REQUEUED')
+            ORDER BY (t.end_unit - t.start_unit) DESC, t.created_at, t.start_unit
+            LIMIT 1
+            FOR UPDATE
+            """, nativeQuery = true)
+    List<String> lockLargestClaimableId(@Param("sessionId") String sessionId);
+
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select t from Task t where t.id = :id")
     Optional<Task> lockById(@Param("id") String id);

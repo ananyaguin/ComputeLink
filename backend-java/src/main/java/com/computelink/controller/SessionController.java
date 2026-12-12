@@ -78,6 +78,14 @@ public class SessionController {
         return sessions.updateSettings(sessionId, masterToken, request);
     }
 
+    @GetMapping("/{sessionId}/schedule")
+    public Wire.ScheduleReport schedule(
+            @PathVariable String sessionId,
+            @RequestHeader(value = "X-Master-Token", required = false) String masterToken
+    ) {
+        return tasks.scheduleReport(sessionId, masterToken);
+    }
+
     @GetMapping("/{sessionId}/events")
     public List<Wire.EventView> events(
             @PathVariable String sessionId,
