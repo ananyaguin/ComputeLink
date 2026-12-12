@@ -5,9 +5,10 @@ A browser-based distributed computing system that splits a workload across phone
 One computer runs the master dashboard and the coordinator. Other devices open a join link or QR code, consent, and compute in a browser Web Worker. Workers do not assign work to each other, and the browser does not download executable code.
 
 [![Repository](https://img.shields.io/badge/GitHub-ananyaguin%2FComputeLink-181717?logo=github)](https://github.com/ananyaguin/ComputeLink)
-[![Python](https://img.shields.io/badge/Python-3.14.7-3776AB?logo=python&logoColor=white)](https://www.python.org/)
-[![FastAPI](https://img.shields.io/badge/FastAPI-0.167.0-009688?logo=fastapi&logoColor=white)](https://fastapi.tiangolo.com/)
-[![SQLite](https://img.shields.io/badge/SQLite-SQLAlchemy%202.1-003B57?logo=sqlite&logoColor=white)](https://www.sqlite.org/)
+[![Java](https://img.shields.io/badge/Java-21-007396?logo=openjdk&logoColor=white)](https://openjdk.org/)
+[![Spring Boot](https://img.shields.io/badge/Spring%20Boot-3.5.16-6DB33F?logo=springboot&logoColor=white)](https://spring.io/projects/spring-boot)
+[![MySQL](https://img.shields.io/badge/MySQL-8-4479A1?logo=mysql&logoColor=white)](https://www.mysql.com/)
+[![Python](https://img.shields.io/badge/Python-AI%20service-3776AB?logo=python&logoColor=white)](https://www.python.org/)
 [![React](https://img.shields.io/badge/React-19.3.1-149ECA?logo=react&logoColor=white)](https://react.dev/)
 [![TypeScript](https://img.shields.io/badge/TypeScript-5.9.3-3178C6?logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
 [![scikit-learn](https://img.shields.io/badge/scikit--learn-1.10.0-F7931E?logo=scikitlearn&logoColor=white)](https://scikit-learn.org/)
@@ -16,7 +17,7 @@ One computer runs the master dashboard and the coordinator. Other devices open a
 
 ComputeLink lets a small group of ordinary devices share one computational job without installing a native worker agent. The master creates a session, starts it, and publishes a join URL. Each worker that consents registers with the coordinator, reports a small set of browser capabilities, runs a fixed benchmark, and then asks for work.
 
-The coordinator is the only assigner. It divides a job into tasks, gives a worker the oldest pending task, and attaches a lease and an attempt token. The worker computes in a background thread of the browser and posts the result. The coordinator accepts that result only when the attempt is still current and the value passes validation. Completed Mandelbrot tiles are painted on the master from the pixels the workers returned.
+The Java coordinator is the only assigner. It divides a job into tasks, chooses a pending task for the worker that asks, and attaches a lease and an attempt token. The worker computes in a background thread of the browser and posts the result. The coordinator accepts that result only when the attempt is still current and the value passes validation. Completed Mandelbrot tiles are painted on the master from the pixels the workers returned. A Python FastAPI service on port 8001 can recommend a worker. Java ignores that recommendation when the service is down or the numbers are unusable. The original Python coordinator remains in `backend/` as a behavioral reference. The React app calls Java on port 8080.
 
 Two workloads are implemented:
 
@@ -32,13 +33,13 @@ Two workloads are implemented:
 | Capability report: logical processors, device-memory hint, browser, device type | Implemented. These are browser-reported values. The UI does not show CPU utilization or free RAM. |
 | One-time hash-chain benchmark after join, stored as measured milliseconds | Implemented |
 | Distributed Mandelbrot rendering, plus a hash-chain range workload | Implemented |
-| Central task claim, status tracking, and per-attempt history | Implemented. Assignment is eager claim: the oldest pending or requeued task goes to the first eligible worker that asks. |
+| Central task claim, status tracking, and per-attempt history | Implemented. Default assignment is eager claim. `COMPUTELINK_SCHEDULER=rule` uses the stored benchmark. `ai` asks the prediction service and falls back to the rule. |
 | Task leases and attempt tokens | Implemented. Default lease is 45 seconds. A late result from an expired attempt is rejected. |
 | Worker disconnection detection | Implemented. A worker is marked offline after the heartbeat timeout (default 15 seconds, at least three heartbeat intervals). A background sweep runs about every 2 seconds. |
 | Retries and reassignment | Implemented. An unfinished task returns to the queue for another worker. After 5 attempts it is marked failed. |
 | Result validation and image assembly | Implemented. Hash chains are recomputed. Mandelbrot tiles are checked by checksum and a pixel sample, then assembled in the master browser. A PNG download uses that canvas. |
 | Real-time dashboard updates | Implemented. REST mutations plus a WebSocket refresh signal. |
-| AI scheduling and prediction | Partially implemented. A separate service can score workers and recommend one. The coordinator does not call it and does not change assignment. See [AI Integration](#ai-integration). |
+| AI scheduling and prediction | Implemented as an optional service. Duration and unavailability models are not trained until `/v1/train` succeeds. Java records the decision and keeps assigning when the service is unavailable. No speedup is claimed. |
 
 The master dashboard pages are Overview, Worker Fleet, Job Management, Task Distribution, AI Scheduler, Failure Recovery, Analytics, and Settings.
 
@@ -54,8 +55,8 @@ flowchart TB
     WebWorker["Web Worker<br/>hash chain or Mandelbrot tile"]
   end
 
-  Coordinator["Coordinator<br/>FastAPI on port 8000"]
-  Database[("SQLite<br/>backend/data/swarm.db")]
+  Coordinator["Java coordinator<br/>Spring Boot on port 8080"]
+  Database[("MySQL<br/>computelink_db")]
   Prediction["Prediction service<br/>FastAPI on port 8001"]
 
   Dashboard -->|"REST and WebSocket"| Coordinator
@@ -63,16 +64,30 @@ flowchart TB
   Join --> WebWorker
   WebWorker -->|"checksum and pixels"| Join
   Coordinator --> Database
+  Coordinator -->|"optional recommend, 300 ms timeout"| Prediction
   Dashboard -->|"POST /v1/allocate/recommend<br/>shown on AI Scheduler"| Prediction
 ```
 
-The coordinator owns sessions, workers, jobs, tasks, leases, validation, and events. SQLite is the only database. The prediction service has its own process and its own model files. It does not read `swarm.db`, and the coordinator does not send it HTTP requests. The master dashboard calls it directly so the AI Scheduler page can show a recommendation.
+Java owns sessions, workers, jobs, tasks, leases, validation, and events. MySQL is the durable store. Flyway versions `V1` and `V2` create the coordinator tables and the settings row. Hibernate `ddl-auto` is `none`. The prediction service does not read MySQL and does not assign tasks. Java calls it only when `COMPUTELINK_SCHEDULER=ai`. The dashboard also calls it so the AI Scheduler page can show the same recommendation. The Python coordinator in `backend/` and its SQLite file are not on this path.
+
+```mermaid
+erDiagram
+  sessions ||--o{ workers : has
+  sessions ||--o{ jobs : has
+  sessions ||--o{ event_logs : has
+  jobs ||--o{ tasks : splits
+  workers ||--o{ tasks : assigned
+  tasks ||--o{ task_attempts : tries
+  tasks ||--o{ task_results : stores
+  workers ||--o{ worker_telemetry : reports
+  settings ||--|| settings : singleton
+```
 
 Live updates use `WebSocket /ws/{sessionId}`. The first message authenticates the socket. Later messages are `{type: "changed"}` refresh signals. Pixel data travels on the task-result HTTP request, not on the socket.
 
 ### Coordinator API
 
-Interactive docs are served at `http://127.0.0.1:8000/docs` while the coordinator is running.
+Interactive docs are served at `http://127.0.0.1:8080/swagger-ui.html` while the Java coordinator is running. `GET /api/sessions/{id}/schedule` returns counts for the active scheduler. It is not a cross-strategy speedup.
 
 | Action | Method and path |
 | --- | --- |
@@ -113,25 +128,27 @@ Versions below are the packages installed in this project’s lockfiles and virt
 | Node.js used for this checkout | 24.18.1 |
 | npm used for this checkout | 11.16.0 |
 
-The dev server is `vite --host 0.0.0.0 --port 5173`. If that port is taken, Vite prints another one. The page calls the coordinator on port 8000 directly. It does not depend on the Vite proxy for API or WebSocket traffic.
+The dev server is `vite --host 0.0.0.0 --port 5173`. If that port is taken, Vite prints another one. The page calls the Java coordinator on port 8080 directly. Set `VITE_BACKEND_PORT` to point it somewhere else. It does not depend on the Vite proxy for API or WebSocket traffic.
 
-### Backend
+### Java coordinator
 
 | Piece | Version |
 | --- | --- |
-| Python | 3.14.7 |
-| FastAPI | 0.167.0 |
-| Uvicorn | 0.56.0 |
-| Pydantic | 2.14.4 |
-| SQLAlchemy | 2.1.10 |
-| websockets | 16.1.1 |
-| httpx | 0.29.0, used by the tests |
+| Java | 21 |
+| Spring Boot | 3.5.16 |
+| Hibernate | 6.6, `ddl-auto: none` |
+| Flyway | 11.7.2 |
+| MySQL Connector/J | 9.7.0 |
 
-Run Uvicorn as one process. The coordinator uses a process-wide lock around claim and SQLite.
+Claim uses `SELECT ... FOR UPDATE` at `READ COMMITTED`. A second worker waits on the row and then takes the next task, or receives no task.
+
+### Python reference coordinator
+
+`backend/` is the original FastAPI coordinator on port 8000. It is still in the repository. The React app does not call it unless `VITE_BACKEND_PORT=8000`.
 
 ### Database
 
-SQLite, file `backend/data/swarm.db` by default. Tables: `settings`, `sessions`, `workers`, `jobs`, `tasks`, `task_attempts`, `task_results`, `worker_telemetry`, `event_logs`.
+MySQL database `computelink_db`. Tables: `settings`, `sessions`, `workers`, `jobs`, `tasks`, `task_attempts`, `task_results`, `worker_telemetry`, `event_logs`. `tasks.result_id` is a string, not a foreign key. Seeds and checksums are unsigned 32-bit values stored in integer columns wide enough to hold them.
 
 ### Distributed computing
 
@@ -158,7 +175,7 @@ Default coordinator timing, editable in Settings:
 | NumPy | 2.5.5 |
 | joblib | 1.6.0, used to save fitted models |
 
-Java, Spring Boot, MySQL, and JWT do not appear in this repository.
+There are no user accounts and no JWT. Master, join, and worker tokens are random URL-safe strings stored as SHA-256 hashes.
 
 ## How It Works
 
@@ -171,7 +188,7 @@ Java, Spring Boot, MySQL, and JWT do not appear in this repository.
 3. A worker opens the link, reads the consent text, and registers a display name. The coordinator stores hashed worker credentials and the reported browser facts.
 4. The worker runs a fixed hash-chain benchmark and posts the elapsed time.
 5. The master starts the session and creates a hash-chain job or a Mandelbrot job. The coordinator splits it into pending tasks. Mandelbrot geometry is stored on the job. Each task is one tile index.
-6. An online, unpaused worker whose current leases are under the limit claims the oldest pending or requeued task. The claim creates an attempt id, a lease token, and a lease expiry.
+6. An online, unpaused worker whose current leases are under the limit claims a task. Eager mode takes the oldest pending or requeued task. Rule mode uses the stored benchmark. AI mode uses a validated prediction, or the rule when the prediction service does not answer. The claim creates an attempt id, a lease token, and a lease expiry. The event message starts with `strategy=`.
 7. The Web Worker computes the range or the tile. Progress posts extend the lease.
 8. The worker submits the result. A hash-chain value must match a full server recompute. A Mandelbrot body must match the tile size, the checksum, and a sample of pixels. The stored Mandelbrot payload is the worker’s bytes.
 9. The master loads completed tiles and paints them. **Download final PNG** exports that canvas. **Measure local baseline** times the same Mandelbrot parameters in the master browser. Distributed wall time includes waiting and network transfer, so it is not always shorter than the local run.
@@ -183,7 +200,13 @@ Task statuses are `PENDING`, `ASSIGNED`, `RUNNING`, `COMPLETED`, `FAILED`, and `
 
 The prediction service is a second FastAPI application. Its role is to answer prediction requests. It does not create sessions, register workers, store tasks, or assign work.
 
-The master dashboard builds a request from the live session: worker availability, benchmark time, in-flight tasks, missed heartbeats, recent failed or expired attempts, and disconnect events whose messages name that worker. It `POST`s that body to `/v1/allocate/recommend`. The AI Scheduler page shows the recommended worker, suitability, unavailability risk, predicted duration, and the reasons. The **Applied by coordinator** field is **No**. Assignment on port 8000 remains eager claim.
+The master dashboard builds a request from the live session: worker availability, benchmark time, in-flight tasks, missed heartbeats, recent failed or expired attempts, and disconnect events whose messages name that worker. It `POST`s that body to `/v1/allocate/recommend`. The AI Scheduler page shows the recommended worker, suitability, unavailability risk, predicted duration, and the reasons. The page label **Applied by coordinator** reflects the prediction service, which always returns `applied: false` because the service does not assign work.
+
+Java applies a prediction only when `COMPUTELINK_SCHEDULER=ai`, the HTTP call returns 200 within 300 ms, and suitability, failure risk, and predicted duration are inside the accepted ranges. If the recommended worker is someone else who is actually available and has a lower expected time, this claim waits. Otherwise Java assigns the oldest task and records the predicted duration. If the call fails, Java uses the benchmark rule and records that fallback. Default mode is `eager`, which does not call the service.
+
+No duration model is trained. `GET /v1/models` on this machine reported `duration_trained: false` and `failure_trained: false`. Heuristics are what the service returns until `/v1/train` succeeds with at least 24 rows. `ai-service/EVALUATION.md` says the same. A synthetic training test is not a product result.
+
+Measured in the Java tests, not on a browser workload: the rule decision averaged 56 ns per call, and one rule-mode claim completed in 8 ms including the database lock. Those numbers are scheduling overhead. They are not a job-time comparison, and they are not a speedup.
 
 Until at least 24 measured rows are submitted to `POST /v1/train`, every number is a named heuristic:
 
@@ -259,12 +282,14 @@ ComputeLink/
 
 ## Installation and Setup
 
-These commands were written for macOS. This checkout was built with Python 3.14.7, Node.js 24.18.1, and npm 11.16.0.
+These commands were written for macOS. This checkout was built with Java 21 (Temurin), Node.js, and a local MySQL server. The default `java` on this Mac may be newer than 21, so set `JAVA_HOME` to the Temurin 21 home before Maven.
 
 ### Prerequisites
 
-- Python 3.14
+- JDK 21
+- MySQL, with a database named `computelink_db`
 - Node.js and npm
+- Python 3 only for the optional prediction service and the reference coordinator
 - Devices that will join must be on the same Wi-Fi as the master Mac
 
 ### Clone and install
@@ -289,13 +314,20 @@ cd ..
 
 Leave each process running in its own terminal.
 
-Terminal 1, coordinator:
+Terminal 1, Java coordinator:
 
 ```bash
-cd ComputeLink
-source .venv/bin/activate
-uvicorn app.main:app --app-dir backend --host 0.0.0.0 --port 8000
+cd ComputeLink/backend-java
+cp .env.example .env
+# edit .env. The file is gitignored. Do not commit it.
+set -a
+source .env
+set +a
+export JAVA_HOME=/Library/Java/JavaVirtualMachines/temurin-21.jdk/Contents/Home
+./mvnw spring-boot:run
 ```
+
+Flyway applies migrations on startup. The API listens on port 8080.
 
 Terminal 2, dashboard and worker UI:
 
@@ -304,28 +336,41 @@ cd ComputeLink/frontend
 npm run dev
 ```
 
-Terminal 3, prediction service:
+Terminal 3, optional prediction service:
 
 ```bash
 cd ComputeLink
 ai-service/.venv/bin/python -m uvicorn app.main:app --app-dir ai-service --host 0.0.0.0 --port 8001
 ```
 
-The dashboard still loads if Terminal 3 is not running. The AI Scheduler page then says the prediction service is unreachable, and assignment stays eager claim.
+The dashboard still loads if Terminal 3 is not running. The AI Scheduler page then says the prediction service is unreachable. With the default scheduler, Java keeps using eager claim.
+
+### Docker
+
+`compose.yml` builds the Java coordinator, the frontend, MySQL 8.4, and the prediction service. Copy `backend-java/.env.example` to `backend-java/.env` is for local Maven. Compose reads `DB_USERNAME`, `DB_PASSWORD`, and `DB_ROOT_PASSWORD` from the shell environment. It does not contain those values.
+
+```bash
+export DB_USERNAME=computelink
+export DB_PASSWORD=change-me
+export DB_ROOT_PASSWORD=change-me-root
+docker compose up --build
+```
+
+Published ports: MySQL 3306, coordinator 8080, frontend 5173, prediction 8001. Java waits until MySQL is healthy, then runs Flyway. The coordinator does not wait for the prediction service. Docker was not available on the machine used to write this file, so this compose file has not been started here.
 
 On the master Mac, open [http://localhost:5173](http://localhost:5173). Create a session. The join URL and QR code use this machine’s LAN address and the port the page is actually open on, for example `http://192.168.1.20:5173/join/...`.
 
-Other devices must open **that** URL. `localhost` only reaches the master computer. The page loads from the Vite port. API and WebSocket calls go to the same host on port **8000**. Prediction calls go to the same host on port **8001**. If macOS asks, allow incoming connections for Node and Python.
+Other devices must open **that** URL. `localhost` only reaches the master computer. The page loads from the Vite port. API and WebSocket calls go to the same host on port **8080**. Prediction calls go to the same host on port **8001**. If macOS asks, allow incoming connections for Node and Java.
 
 If the detected address is a VPN interface, stop the coordinator and start it with the Wi-Fi address:
 
 ```bash
-SWARM_LAN_IP=192.168.1.20 uvicorn app.main:app --app-dir backend --host 0.0.0.0 --port 8000
+SWARM_LAN_IP=192.168.1.20 ./mvnw spring-boot:run
 ```
 
 Then choose **New join link** so the QR code uses the new address.
 
-Coordinator API docs: [http://127.0.0.1:8000/docs](http://127.0.0.1:8000/docs).
+Coordinator API docs: [http://127.0.0.1:8080/swagger-ui.html](http://127.0.0.1:8080/swagger-ui.html).
 
 ### Environment variables
 
@@ -333,14 +378,15 @@ Coordinator API docs: [http://127.0.0.1:8000/docs](http://127.0.0.1:8000/docs).
 | --- | --- | --- |
 | `SWARM_LAN_IP` | UDP route lookup, falling back to `127.0.0.1` | Address embedded in join links. Set this when detection picks a VPN interface. |
 | `SWARM_FRONTEND_PORT` | `5173` | Port stored on the server-side join URL. The dashboard replaces it with the port the page is actually open on. |
-| `SWARM_BACKEND_PORT` | `8000` | Port shown in Settings. It must match the Uvicorn port. |
-| `SWARM_DB` | `backend/data/swarm.db` | SQLite file. |
-| `SWARM_DISABLE_SWEEP` | unset | Tests set this to `1` so the background sweep does not run. Leave it unset in normal use. |
-| `VITE_BACKEND_PORT` | `8000` | Port the browser uses for coordinator HTTP and WebSocket calls. |
+| `DB_HOST`, `DB_PORT`, `DB_NAME` | `localhost`, `3306`, `computelink_db` | MySQL connection for the Java coordinator. |
+| `DB_USERNAME`, `DB_PASSWORD` | none | Required. Never commit the real values. |
+| `COMPUTELINK_SCHEDULER` | `eager` | `eager`, `rule`, or `ai`. |
+| `COMPUTELINK_AI_URL` | `http://127.0.0.1:8001` | Prediction service. Used only in `ai` mode. |
+| `VITE_BACKEND_PORT` | `8080` | Port the browser uses for coordinator HTTP and WebSocket calls. |
 | `VITE_AI_PORT` | `8001` | Port the browser uses for the prediction service. |
 | `AI_MODEL_DIR` | `ai-service/data` | Directory for `duration.joblib`, `failure.joblib`, and `meta.json`. |
 
-Deleting `backend/data/swarm.db` resets coordinator data. Deleting `ai-service/data/` removes saved models.
+Dropping rows in `computelink_db` resets coordinator data. Deleting `ai-service/data/` removes saved models. The Python SQLite file `backend/data/swarm.db` is only used by the reference coordinator.
 
 ### First session
 
@@ -355,7 +401,20 @@ Deleting `backend/data/swarm.db` resets coordinator data. Deleting `ai-service/d
 
 There is no frontend unit-test script and no coverage report. `npm run build` runs `tsc --noEmit` and then the Vite production build.
 
-Coordinator tests, from the repository root:
+Java coordinator tests, from `backend-java`. They use `computelink_db` when `DB_USERNAME` and `DB_PASSWORD` are set, and they roll back or delete only the rows they create.
+
+```bash
+cd backend-java
+set -a
+source .env
+set +a
+export JAVA_HOME=/Library/Java/JavaVirtualMachines/temurin-21.jdk/Contents/Home
+./mvnw test
+```
+
+The latest run of that command in this checkout was 28 tests, 0 failures, 0 skipped. That includes session, worker, job, claim, lease, result, recovery, WebSocket, concurrent claim, rule scheduling, prediction fallback, and a committed-session read.
+
+Python reference coordinator tests, from the repository root:
 
 ```bash
 source .venv/bin/activate
@@ -385,21 +444,26 @@ The seven tests check that the service does not assign tasks, that an unavailabl
 
 ### What works today
 
-- One Python coordinator, one SQLite file, and browser workers on a LAN.
-- Eager-claim assignment, leases, heartbeat timeout, retries, and result checks.
+- Java coordinator on port 8080, MySQL, and browser workers.
+- Eager, rule, and AI claim modes. AI falls back to the rule when the prediction service is down.
+- Leases, heartbeat timeout, retries, and result checks.
 - Mandelbrot assembly from worker pixels, with a checksum and a pixel sample rather than a full server-side render of every tile.
-- A separate prediction service that explains a recommendation and leaves the decision to the coordinator. In this repository the coordinator ignores that recommendation.
-- Heuristic predictions. A saved scikit-learn model exists only after a successful `/v1/train` call.
+- Heuristic predictions. A saved scikit-learn model exists only after a successful `/v1/train` call. None is trained in this checkout.
 
-### Planned
+### Not verified here
 
-- Move coordination to Java 21 and Spring Boot, with the Python service kept for prediction.
-- Store sessions and prediction-versus-actual durations in MySQL.
-- Let the coordinator apply a recommendation, record the outcome, and compare round-robin, eager claim, and AI-assisted runs with measured job time, task duration, utilization, fairness, retries, and recovery time.
+- Two physical devices on a LAN. The automated tests and a single computer do not prove that.
+- A process restart of the Java coordinator while a job is in flight. A committed session was read back in a later transaction. The JVM was not stopped and started around that row.
+- Docker Compose. Docker was not available when this file was written.
+- Equivalent browser workloads for eager, rule, and AI. Do not read the 56 ns decision time or the 8 ms claim as a speedup.
+- Frontend unit tests. `npm run build` is the frontend check. There is no browser test runner in `package.json`.
+
+### Still open
+
 - Train the duration and unavailability models on real ComputeLink history before describing them as trained.
-- Add a project license, screenshots, a demo video, frontend tests, and continuous integration.
+- Add a project license, a demo video, and continuous integration.
 
-No scheduling speedup is claimed. No experiment comparing the three strategies has been recorded.
+No scheduling speedup is claimed.
 
 ## Screenshots and Demo
 
