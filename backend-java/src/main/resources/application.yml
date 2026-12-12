@@ -7,6 +7,8 @@ server:
 spring:
   application:
     name: computelink
+  jackson:
+    property-naming-strategy: SNAKE_CASE
   datasource:
     url: jdbc:mysql://${DB_HOST:localhost}:${DB_PORT:3306}/${DB_NAME:computelink_db}?allowPublicKeyRetrieval=true&useSSL=false&serverTimezone=UTC
     username: ${DB_USERNAME:}
@@ -36,4 +38,4 @@ management:
 info:
   app:
     name: ComputeLink
-    description: Java coordinator foundation. It does not assign tasks yet.
+    description: Java coordinator. Sessions can be created, started, and stopped. It does not assign tasks yet.
