@@ -49,8 +49,38 @@ body {
   animation: live-pulse 2.2s ease-in-out infinite;
 }
 
+.network-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+button:focus-visible,
+a:focus-visible,
+input:focus-visible,
+select:focus-visible {
+  outline: 2px solid #42bfff;
+  outline-offset: 2px;
+}
+
+.card-lift {
+  transition: border-color 160ms ease, transform 160ms ease, box-shadow 160ms ease;
+}
+
+.card-lift:hover {
+  border-color: rgb(66 191 255 / 0.35);
+  transform: translateY(-1px);
+}
+
 @media (prefers-reduced-motion: reduce) {
-  .live-dot {
+  .live-dot,
+  .card-lift,
+  .card-lift:hover {
     animation: none;
+    transform: none;
+    transition: none;
   }
 }

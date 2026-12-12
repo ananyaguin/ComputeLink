@@ -1,4 +1,93 @@
+import { useEffect, useRef } from "react";
+
 type WorkerNode = { id: string; display_name: string; status: string };
+
+export function NetworkBackdrop() {
+  const ref = useRef<HTMLCanvasElement>(null);
+  useEffect(() => {
+    const canvas = ref.current;
+    const context = canvas?.getContext("2d");
+    if (!canvas || !context) return;
+    const media = window.matchMedia?.("(prefers-reduced-motion: reduce)");
+    let frame = 0;
+    let alive = true;
+    const nodes = Array.from({ length: 18 }, (_, index) => ({
+      x: (index * 53) % 100,
+      y: (index * 31) % 100,
+      phase: index / 18,
+    }));
+    const draw = (time: number) => {
+      if (!alive) return;
+      const width = canvas.clientWidth;
+      const height = canvas.clientHeight;
+      const ratio = Math.min(window.devicePixelRatio || 1, 2);
+      const pixelWidth = Math.floor(width * ratio);
+      const pixelHeight = Math.floor(height * ratio);
+      if (canvas.width !== pixelWidth || canvas.height !== pixelHeight) {
+        canvas.width = pixelWidth;
+        canvas.height = pixelHeight;
+      }
+      context.setTransform(ratio, 0, 0, ratio, 0, 0);
+      context.clearRect(0, 0, width, height);
+      const reduced = media?.matches ?? false;
+      const tick = reduced ? 0 : time / 1000;
+      const points = nodes.map((node, index) => ({
+        x: ((node.x + Math.sin(tick * 0.15 + index) * 1.1) / 100) * width,
+        y: ((node.y + Math.cos(tick * 0.11 + index) * 1.1) / 100) * height,
+      }));
+      context.lineWidth = 1;
+      for (let left = 0; left < points.length; left += 1) {
+        for (let right = left + 1; right < points.length; right += 1) {
+          const dx = points[left].x - points[right].x;
+          const dy = points[left].y - points[right].y;
+          const distance = Math.hypot(dx, dy);
+          if (distance > 170) continue;
+          context.strokeStyle = `rgba(66,191,255,${(1 - distance / 170) * 0.2})`;
+          context.beginPath();
+          context.moveTo(points[left].x, points[left].y);
+          context.lineTo(points[right].x, points[right].y);
+          context.stroke();
+          if (!reduced && (left + right) % 6 === 0) {
+            const along = (tick * 0.2 + nodes[left].phase) % 1;
+            context.fillStyle = "rgba(34,211,238,0.5)";
+            context.beginPath();
+            context.arc(
+              points[left].x + (points[right].x - points[left].x) * along,
+              points[left].y + (points[right].y - points[left].y) * along,
+              1.3,
+              0,
+              Math.PI * 2,
+            );
+            context.fill();
+          }
+        }
+      }
+      points.forEach((point, index) => {
+        const pulse = reduced ? 0.45 : 0.3 + 0.25 * Math.sin(tick * 1.3 + index);
+        context.fillStyle = `rgba(241,245,252,${pulse})`;
+        context.beginPath();
+        context.arc(point.x, point.y, index % 7 === 0 ? 2.2 : 1.5, 0, Math.PI * 2);
+        context.fill();
+      });
+      if (!reduced) frame = window.requestAnimationFrame(draw);
+    };
+    frame = window.requestAnimationFrame(draw);
+    const redraw = () => {
+      window.cancelAnimationFrame(frame);
+      frame = window.requestAnimationFrame(draw);
+    };
+    window.addEventListener("resize", redraw);
+    media?.addEventListener("change", redraw);
+    return () => {
+      alive = false;
+      window.cancelAnimationFrame(frame);
+      window.removeEventListener("resize", redraw);
+      media?.removeEventListener("change", redraw);
+    };
+  }, []);
+  return <canvas ref={ref} className="network-backdrop" aria-hidden="true" />;
+}
+
 type TaskNode = { assigned_worker_id: string | null; status: string };
 
 export function SessionTopology({ workers, tasks }: { workers: WorkerNode[]; tasks: TaskNode[] }) {

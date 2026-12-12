@@ -4,6 +4,7 @@ export type DeviceInfo = {
   user_agent: string;
   browser: string;
   device_type: "desktop" | "mobile" | "tablet";
+  gpu_available: boolean;
 };
 
 export function readDevice(): DeviceInfo {
@@ -26,5 +27,6 @@ export function readDevice(): DeviceInfo {
     user_agent: ua,
     browser,
     device_type,
+    gpu_available: "gpu" in navigator,
   };
 }

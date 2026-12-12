@@ -26,7 +26,8 @@ public final class Wire {
             @Size(max = 40) String browser,
             @Size(max = 16) String deviceType,
             Boolean consent,
-            @Min(1) @Max(4) Integer contributionLimit
+            @Min(1) @Max(4) Integer contributionLimit,
+            Boolean gpuAvailable
     ) {
     }
 
@@ -37,7 +38,8 @@ public final class Wire {
             @DecimalMin("0") @DecimalMax("600000") Double lastTaskMs,
             @Size(max = 300) String userAgent,
             @Size(max = 40) String browser,
-            @Size(max = 16) String deviceType
+            @Size(max = 16) String deviceType,
+            Boolean gpuAvailable
     ) {
     }
 
@@ -119,7 +121,8 @@ public final class Wire {
             Integer hardwareConcurrency,
             Double deviceMemoryGb,
             Double benchmarkMs,
-            Double lastTaskMs
+            Double lastTaskMs,
+            boolean gpuAvailable
     ) {
     }
 

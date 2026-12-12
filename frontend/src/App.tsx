@@ -1,8 +1,18 @@
 import { Dashboard } from "./master/Dashboard";
+import { NetworkBackdrop } from "./network";
 import { AccountPage } from "./pages/AccountPage";
 import { Join } from "./pages/Join";
 
 export function App() {
+  return (
+    <>
+      <NetworkBackdrop />
+      <div className="relative z-10">{route()}</div>
+    </>
+  );
+}
+
+function route() {
   const path = window.location.pathname.replace(/\/$/, "");
   if (path === "/account") return <AccountPage />;
   const join = path.match(/^\/join\/([^/]+)$/);

@@ -38,10 +38,10 @@ export function AccountForm({ onReady }: { onReady: (account: Account) => void }
       }}
     >
       <div className="flex gap-2 text-sm">
-        <button type="button" className={mode === "register" ? "text-text" : "text-muted"} onClick={() => setMode("register")}>
+        <button type="button" className={`rounded-lg px-2 py-1 ${mode === "register" ? "bg-elevated text-text" : "text-muted"}`} onClick={() => setMode("register")}>
           Register
         </button>
-        <button type="button" className={mode === "login" ? "text-text" : "text-muted"} onClick={() => setMode("login")}>
+        <button type="button" className={`rounded-lg px-2 py-1 ${mode === "login" ? "bg-elevated text-text" : "text-muted"}`} onClick={() => setMode("login")}>
           Log in
         </button>
       </div>

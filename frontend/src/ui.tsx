@@ -164,7 +164,7 @@ export function Field({ label, hint, children }: { label: string; hint?: string;
 
 export function Card({ title, action, children, className = "" }: { title?: string; action?: ReactNode; children: ReactNode; className?: string }) {
   return (
-    <section className={`rounded-2xl border border-line bg-card/90 p-4 shadow-[0_10px_30px_rgb(0_0_0/0.18)] ${className}`}>
+    <section className={`card-lift rounded-2xl border border-line bg-card/90 p-4 shadow-[0_10px_30px_rgb(0_0_0/0.18)] ${className}`}>
       {title ? (
         <div className="mb-3 flex items-center justify-between gap-3">
           <h2 className="text-sm font-semibold tracking-wide">{title}</h2>
@@ -174,6 +174,10 @@ export function Card({ title, action, children, className = "" }: { title?: stri
       {children}
     </section>
   );
+}
+
+export function Skeleton({ className = "" }: { className?: string }) {
+  return <div className={`animate-pulse rounded-xl bg-elevated/80 ${className}`} />;
 }
 
 export function Empty({ title, body }: { title: string; body: string }) {
@@ -187,7 +191,7 @@ export function Empty({ title, body }: { title: string; body: string }) {
 
 export function Metric({ label, value, hint }: { label: string; value: number | string; hint?: string }) {
   return (
-    <div className="rounded-2xl border border-line bg-card/90 px-4 py-3 shadow-[0_10px_30px_rgb(0_0_0/0.12)]">
+    <div className="card-lift rounded-2xl border border-line bg-card/90 px-4 py-3 shadow-[0_10px_30px_rgb(0_0_0/0.12)]">
       <p className="text-xs text-muted">{label}</p>
       <p className="mt-1 text-2xl font-semibold tabular-nums tracking-tight">{value}</p>
       {hint ? <p className="mt-1 text-xs text-muted">{hint}</p> : null}

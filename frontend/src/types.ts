@@ -46,6 +46,7 @@ export type Worker = {
   device_memory_gb: number | null;
   benchmark_ms: number | null;
   last_task_ms: number | null;
+  gpu_available: boolean;
 };
 
 export type JobParams = {

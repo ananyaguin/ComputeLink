@@ -207,9 +207,10 @@ export function Join({ sessionId: routeSessionId, token }: { sessionId: string; 
         }
         if (!alive) return;
         setLastTaskMs(result.elapsed_ms);
+        const engine = "engine" in result && result.engine === "webgpu" ? " WebGPU matched the CPU sum." : "";
         push(
           ack.valid
-            ? `Finished ${shortId(task.task_id)} in ${formatMs(result.elapsed_ms)}.`
+            ? `Finished ${shortId(task.task_id)} in ${formatMs(result.elapsed_ms)}.${engine}`
             : `Result rejected: ${ack.reason}`,
         );
       } finally {
@@ -283,7 +284,10 @@ export function Join({ sessionId: routeSessionId, token }: { sessionId: string; 
             );
             state.cancels.push(sample.cancel);
             const result = await sample.promise;
-            await api.capabilities(active.workerId, active.workerToken, { benchmark_ms: result.elapsed_ms });
+            await api.capabilities(active.workerId, active.workerToken, {
+              benchmark_ms: result.elapsed_ms,
+              gpu_available: "gpu" in navigator && loadWorkerPrefs().gpu,
+            });
             const saved = { ...active, benchmarkDone: true, benchmarkMs: result.elapsed_ms };
             saveWorker(saved);
             if (alive) {
@@ -602,6 +606,11 @@ export function Join({ sessionId: routeSessionId, token }: { sessionId: string; 
               const next = { ...prefs, gpu: event.target.checked };
               saveWorkerPrefs(next);
               setPrefs(next);
+              if (creds) {
+                void api.capabilities(creds.workerId, creds.workerToken, {
+                  gpu_available: next.gpu && "gpu" in navigator,
+                }).catch(() => undefined);
+              }
             }}
           />
           Allow a WebGPU attempt on small sum-of-squares tasks

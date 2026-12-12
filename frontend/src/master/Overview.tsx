@@ -199,7 +199,10 @@ export function Overview({ data, now, masterToken, joinUrl, reload, setJoinUrl, 
                   <Button
                     tone="ghost"
                     disabled={pending !== ""}
-                    onClick={() => void run("remove", () => api.removeParticipant(session.id, person.user_id, masterToken).then(() => undefined))}
+                    onClick={() => {
+                      if (!window.confirm(`Remove ${person.display_name} from this session?`)) return;
+                      void run("remove", () => api.removeParticipant(session.id, person.user_id, masterToken).then(() => undefined));
+                    }}
                   >
                     Remove
                   </Button>

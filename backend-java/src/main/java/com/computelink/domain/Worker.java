@@ -69,6 +69,9 @@ public class Worker {
     @Column(name = "contribution_limit")
     private Integer contributionLimit;
 
+    @Column(name = "gpu_available", nullable = false)
+    private boolean gpuAvailable;
+
     public Worker() {
     }
 
@@ -214,5 +217,13 @@ public class Worker {
 
     public void setContributionLimit(Integer contributionLimit) {
         this.contributionLimit = contributionLimit;
+    }
+
+    public boolean isGpuAvailable() {
+        return gpuAvailable;
+    }
+
+    public void setGpuAvailable(boolean gpuAvailable) {
+        this.gpuAvailable = gpuAvailable;
     }
 }

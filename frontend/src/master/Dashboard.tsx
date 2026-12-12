@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { ApiError, api, loadDashboard } from "../api";
 import { openSocket, type SocketState } from "../socket";
 import { clearMaster, loadAccount, loadMaster, saveMaster, type MasterCreds } from "../storage";
-import { Button, Field, Icon, Mark, Pill, inputClass, type IconName } from "../ui";
+import { Button, Field, Icon, Mark, Pill, Skeleton, inputClass, type IconName } from "../ui";
 import { Analytics } from "./Analytics";
 import { Fleet } from "./Fleet";
 import { Jobs } from "./Jobs";
@@ -300,11 +300,19 @@ export function Dashboard() {
           </div>
         </header>
         {error ? (
-          <p role="alert" className="mb-4 rounded-xl border border-bad/40 bg-bad/10 px-3 py-2 text-sm text-bad">
+          <p role="alert" className="fixed right-4 bottom-4 z-30 max-w-sm rounded-xl border border-bad/40 bg-card px-3 py-2 text-sm text-bad shadow-lg">
             {error}
           </p>
         ) : null}
-        {panels ? <Panel tab={tab} props={panels} /> : <p className="text-sm text-muted">Loading session data…</p>}
+        {panels ? (
+          <Panel tab={tab} props={panels} />
+        ) : (
+          <div className="grid gap-3 sm:grid-cols-3" aria-busy="true" aria-label="Loading session">
+            <Skeleton className="h-20" />
+            <Skeleton className="h-20" />
+            <Skeleton className="h-20" />
+          </div>
+        )}
       </main>
     </div>
   );
@@ -403,6 +411,8 @@ function Welcome({
             <Info title="Workloads" body="Hash chain, Mandelbrot tiles, and sum of squares. Java recomputes the chain, samples the tile, and checks the sum against a closed form." />
             <Info title="Scheduling" body="The Python service can rank workers from measured or clearly labeled synthetic rows. If it is down, Java keeps assigning." />
             <Info title="Checkpoints" body="Hash chain and sum of squares can resume from a checked integer state. A Mandelbrot tile restarts. Its row checksum is stored, not the pixels." />
+            <Info title="Architecture" body="The browser runs a supported task. Java leases it and checks the result. Python may rank workers. It cannot assign a task." />
+            <Info title="Security" body="Join links expire. A contributor consents before work starts and can leave. Worker tokens are not the owner token." />
           </div>
           <AccountSessions />
           <button type="button" className="mt-4 text-sm text-muted underline-offset-2 hover:text-text hover:underline" onClick={() => setRestoreOpen((open) => !open)}>

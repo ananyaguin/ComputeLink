@@ -44,6 +44,7 @@ export function Fleet({ data, now }: PanelProps) {
               <Fact label="Browser" value={worker.browser || "—"} />
               <Fact label="CPU cores hint" value={worker.hardware_concurrency == null ? "not reported" : String(worker.hardware_concurrency)} />
               <Fact label="Memory hint" value={memory(worker)} />
+              <Fact label="WebGPU" value={worker.gpu_available ? "Reported by this browser" : "Not reported"} />
               <Fact label="Benchmark" value={formatMs(worker.benchmark_ms)} />
               <Fact label="Last heartbeat" value={ago(worker.last_seen_at, now)} />
               <Fact label="Current tasks" value={String(assigned)} />

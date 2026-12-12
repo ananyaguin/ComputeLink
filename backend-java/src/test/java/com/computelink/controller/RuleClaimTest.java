@@ -58,8 +58,9 @@ class RuleClaimTest {
         mockMvc.perform(post("/api/workers/" + workerId + "/capabilities")
                         .header("X-Worker-Token", workerToken)
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"benchmark_ms\":500}"))
-                .andExpect(status().isOk());
+                        .content("{\"benchmark_ms\":500,\"gpu_available\":true}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.gpu_available").value(true));
         mockMvc.perform(post("/api/sessions/" + sessionId + "/jobs")
                         .header("X-Master-Token", master)
                         .contentType(MediaType.APPLICATION_JSON)

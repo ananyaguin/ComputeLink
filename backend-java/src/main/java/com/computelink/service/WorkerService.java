@@ -140,6 +140,7 @@ public class WorkerService {
         worker.setHardwareConcurrency(request.hardwareConcurrency());
         worker.setDeviceMemoryGb(request.deviceMemoryGb());
         worker.setContributionLimit(request.contributionLimit());
+        worker.setGpuAvailable(Boolean.TRUE.equals(request.gpuAvailable()));
         workers.save(worker);
         if (user != null) {
             if (member == null) {
@@ -283,7 +284,8 @@ public class WorkerService {
                 worker.getHardwareConcurrency(),
                 worker.getDeviceMemoryGb(),
                 worker.getBenchmarkMs(),
-                worker.getLastTaskMs()
+                worker.getLastTaskMs(),
+                worker.isGpuAvailable()
         );
     }
 
@@ -417,6 +419,9 @@ public class WorkerService {
         }
         if (request.deviceType() != null) {
             worker.setDeviceType(request.deviceType());
+        }
+        if (request.gpuAvailable() != null) {
+            worker.setGpuAvailable(request.gpuAvailable());
         }
     }
 

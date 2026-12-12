@@ -13,8 +13,9 @@ Statuses match the product report: implemented and tested, implemented but not f
 | AI model | Implemented and tested in Python | Linear regression and gradient boosting are compared on the same holdout. The lower error is kept, with linear preferred on a tie. Synthetic rows stay labeled |
 | Java fallback when Python is down | Implemented and tested | Existing scheduler tests and `AiAdvisor` |
 | Offline result queue | Implemented, not fully tested | IndexedDB outbox. Replay uses the same result API. Not exercised in a browser disconnect this session |
-| WebGPU | Partial | Used only for ranges that stay exact in 32-bit float, and only if the GPU sum equals the CPU sum. Otherwise CPU |
-| Owner and contributor screens | Implemented, not fully tested in the browser this session | Landing sections, a session topology from real workers and tasks, task filters, and contributor GPU and background switches |
-| Two physical devices | Not implemented this session | Concurrent claim is covered by `ClaimRaceTest`. A new two-browser run was not repeated |
+| WebGPU | Implemented and tested on this browser for one leased range | Range 0–64 ran in the product worker with engine `webgpu`. Java accepted 85344. CPU remains the fallback. Not a speed measurement |
+| Owner and contributor screens | Implemented, landing checked in the browser | Shared cards, a non-interactive network backdrop, loading skeletons, and an error toast. The landing page on port 5174 showed the new sections. Owner tabs besides the landing were not clicked through |
+| Two worker identities | Implemented and tested on one machine | `TwoWorkerResultTest` plus a live session where workers `6c0a78a7` and `949b8da5` received tasks `a158640f` and `9c492fa2`. Not two physical devices |
+| Coordinator process restart | Implemented and tested | The Java process on port 8080 was killed after one result was stored and one task was still assigned. After restart the completed task stayed completed. After the lease expired, recover requeued the other task |
 | Object storage for large checkpoints | Not implemented | Checkpoints are small integers in MySQL |
 | Production deployment proof | Not implemented | Compose file exists. It was not started here |

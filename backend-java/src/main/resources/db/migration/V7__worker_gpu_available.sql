@@ -1,0 +1,2 @@
+ALTER TABLE workers
+    ADD COLUMN gpu_available TINYINT(1) NOT NULL DEFAULT 0;
