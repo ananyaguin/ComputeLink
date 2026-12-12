@@ -1,7 +1,14 @@
 import { hashChain } from "./hashchain";
 import { foldBytes, renderTile } from "./mandelbrot";
 
-type HashInput = { kind?: "hash_chain"; start: number; end: number; seed: number };
+type HashInput = {
+  kind?: "hash_chain";
+  start: number;
+  end: number;
+  seed: number;
+  checkpointStep?: number;
+  checkpointSum?: number;
+};
 type ImageInput = {
   kind: "mandelbrot";
   tile: number;
@@ -27,6 +34,7 @@ type SumInput = {
   end: number;
   checkpointStep?: number;
   checkpointSum?: number;
+  allowGpu?: boolean;
 };
 type Input = HashInput | ImageInput | BaselineInput | SumInput;
 type Scope = {
@@ -164,7 +172,7 @@ async function run(data: Input) {
     const acc = data.checkpointSum ?? 0;
     let sum = sumSquaresCpu(data.start, data.end, from, acc);
     let engine = "cpu";
-    if (data.checkpointStep == null && data.end <= 4096 && data.end - data.start <= 256) {
+    if (data.allowGpu !== false && data.checkpointStep == null && data.end <= 4096 && data.end - data.start <= 256) {
       try {
         const gpuSum = await gpuSquares(data.start, data.end - data.start);
         const cpu = addSquares(data.start, data.end, 0);
@@ -184,8 +192,18 @@ async function run(data: Input) {
     });
     return;
   }
-  const value = hashChain(data.start, data.end, data.seed, (fraction) => {
-    scope.postMessage({ type: "progress", fraction });
-  });
+  const value = hashChain(
+    data.start,
+    data.end,
+    data.seed,
+    (fraction) => {
+      scope.postMessage({ type: "progress", fraction });
+    },
+    data.checkpointStep,
+    data.checkpointSum,
+    (step, sum) => {
+      scope.postMessage({ type: "checkpoint", step, sum });
+    },
+  );
   scope.postMessage({ type: "done", value, elapsed_ms: performance.now() - started });
 }

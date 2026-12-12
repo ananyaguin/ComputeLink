@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ApiError, api, loadDashboard } from "../api";
-import { NetworkField } from "../network";
 import { openSocket, type SocketState } from "../socket";
 import { clearMaster, loadAccount, loadMaster, saveMaster, type MasterCreds } from "../storage";
 import { Button, Field, Icon, Mark, Pill, inputClass, type IconName } from "../ui";
@@ -362,40 +361,50 @@ function Welcome({
   const [restoreOpen, setRestoreOpen] = useState(false);
 
   return (
-    <main className="relative min-h-screen overflow-hidden">
-      <div className="pointer-events-none absolute inset-0 opacity-80">
-        <NetworkField />
-      </div>
-      <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(900px_420px_at_50%_20%,rgb(66_191_255/0.08),transparent_60%)]" />
-      <div className="relative mx-auto flex min-h-screen max-w-5xl flex-col px-6 py-8">
+    <main className="min-h-screen">
+      <div className="mx-auto flex min-h-screen max-w-5xl flex-col px-6 py-8">
         <header className="flex items-center justify-between gap-4">
           <div className="flex items-center gap-3">
             <Mark />
             <div>
               <p className="text-sm font-semibold">ComputeLink</p>
-              <p className="text-xs text-muted">Intelligent Distributed Computing</p>
+              <p className="text-xs text-muted">Browser workers, one coordinator</p>
             </div>
           </div>
-          <span className="inline-flex items-center gap-2 rounded-full border border-line bg-card/80 px-3 py-1 text-xs text-muted backdrop-blur">
-            <span className={`h-1.5 w-1.5 rounded-full ${config ? "bg-ok" : error ? "bg-bad" : "bg-warn"}`} />
-            {config ? "Coordinator reachable" : error ? "Coordinator unreachable" : "Checking coordinator"}
-          </span>
+          <div className="flex items-center gap-3">
+            <a className="text-sm text-muted underline-offset-2 hover:text-text hover:underline" href="/account">
+              Register or log in
+            </a>
+            <span className="inline-flex items-center gap-2 rounded-full border border-line bg-card px-3 py-1 text-xs text-muted">
+              <span className={`h-1.5 w-1.5 rounded-full ${config ? "bg-ok" : error ? "bg-bad" : "bg-warn"}`} />
+              {config ? "Coordinator reachable" : error ? "Coordinator unreachable" : "Checking coordinator"}
+            </span>
+          </div>
         </header>
-        <div className="flex flex-1 flex-col items-start justify-center py-16">
-          <h1 className="max-w-xl text-4xl font-semibold tracking-tight sm:text-5xl">Your Computing Power. Connected.</h1>
-          <p className="mt-4 max-w-lg text-base text-muted">
-            An owner creates a session. Contributors join with an invitation, consent, and then run tasks in their own browsers. Java assigns the work and checks the results. The Python service only recommends a worker.
+        <div className="flex flex-1 flex-col items-start py-14">
+          <h1 className="max-w-2xl text-4xl font-semibold tracking-tight sm:text-5xl">Your Computing Power. Connected.</h1>
+          <p className="mt-4 max-w-2xl text-base leading-7 text-muted">
+            An owner creates a session. Contributors open an invitation, consent, and run tasks in their own browsers. Java assigns the work and checks every result. Python only recommends a worker.
           </p>
-          <p className="mt-3 max-w-lg text-sm text-muted">
-            This does not pool the RAM or GPU memory of other computers. A closed browser stops computing and cannot receive new tasks. A result already running can be saved on that device and sent after it reconnects.
-          </p>
-          <a className="mt-6 text-sm text-muted underline-offset-2 hover:text-text hover:underline" href="/account">
-            Register or log in
-          </a>
+          <div className="mt-8 flex flex-wrap gap-3">
+            <Button className="px-5 py-3" onClick={onOpen}>
+              Create Computing Session
+            </Button>
+            <a className="rounded-xl border border-line px-5 py-3 text-sm font-semibold hover:border-accent/40" href="/account">
+              Open an account
+            </a>
+          </div>
+          <div className="mt-12 grid gap-4 md:grid-cols-3">
+            <Info title="How work moves" body="Java splits a job into tasks, leases each one to a consented worker, and accepts a result only from the worker that holds the lease." />
+            <Info title="What each person does" body="The owner starts, pauses, and completes a session. A contributor sets a task limit, then pauses, resumes, or leaves." />
+            <Info title="What stays on one device" body="RAM and GPU memory are not pooled. A closed browser stops. Offline mode does not receive new tasks. A finished result can be sent after reconnect." />
+          </div>
+          <div className="mt-4 grid gap-4 md:grid-cols-3">
+            <Info title="Workloads" body="Hash chain, Mandelbrot tiles, and sum of squares. Java recomputes the chain, samples the tile, and checks the sum against a closed form." />
+            <Info title="Scheduling" body="The Python service can rank workers from measured or clearly labeled synthetic rows. If it is down, Java keeps assigning." />
+            <Info title="Checkpoints" body="Hash chain and sum of squares can resume from a checked integer state. A Mandelbrot tile restarts. Its row checksum is stored, not the pixels." />
+          </div>
           <AccountSessions />
-          <Button className="mt-8 px-5 py-3" onClick={onOpen}>
-            Create Computing Session
-          </Button>
           <button type="button" className="mt-4 text-sm text-muted underline-offset-2 hover:text-text hover:underline" onClick={() => setRestoreOpen((open) => !open)}>
             Open an existing session
           </button>
@@ -424,6 +433,9 @@ function Welcome({
             </p>
           ) : null}
         </div>
+        <footer className="border-t border-line py-6 text-xs leading-5 text-muted">
+          ComputeLink runs in the browser you leave open. It does not keep computing after that browser closes, and it does not combine the memory of several machines into one.
+        </footer>
       </div>
       {dialogOpen ? (
         <div className="fixed inset-0 z-20 flex items-end justify-center bg-ink/70 p-4 sm:items-center" onClick={onClose}>
@@ -462,6 +474,15 @@ function Welcome({
         </div>
       ) : null}
     </main>
+  );
+}
+
+function Info({ title, body }: { title: string; body: string }) {
+  return (
+    <section className="rounded-2xl border border-line bg-card px-4 py-4">
+      <h2 className="text-sm font-semibold">{title}</h2>
+      <p className="mt-2 text-sm leading-6 text-muted">{body}</p>
+    </section>
   );
 }
 

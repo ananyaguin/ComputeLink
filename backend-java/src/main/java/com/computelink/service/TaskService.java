@@ -395,15 +395,9 @@ public class TaskService {
         LocalDateTime now = kit.now();
         live(task, worker, request.attemptId(), request.leaseToken(), now);
         Job job = task.getJob();
-        if (!"sum_squares".equals(job.getKind())) {
-            throw new ResponseStatusException(HttpStatus.CONFLICT, "this workload has no portable checkpoint");
-        }
-        if (request.step() <= task.getStartUnit() || request.step() > task.getEndUnit()) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "checkpoint step is outside the task");
-        }
-        long expected = TileMath.sumSquares(task.getStartUnit(), request.step());
+        long expected = expectedCheckpoint(job, task, request.step());
         if (request.sum() != expected) {
-            throw new ResponseStatusException(HttpStatus.CONFLICT, "checkpoint does not match the sum of squares");
+            throw new ResponseStatusException(HttpStatus.CONFLICT, checkpointMismatch(job.getKind()));
         }
         TaskCheckpoint stored = new TaskCheckpoint();
         stored.setId(kit.newId());
@@ -415,6 +409,48 @@ public class TaskService {
         stored.setStateHash(kit.sha256(task.getStartUnit() + ":" + request.step() + ":" + expected));
         stored.setCreatedAt(now);
         checkpoints.save(stored);
+        kit.log(job.getSession(), "checkpoint.saved", "Checkpoint saved for task " + task.getId().substring(0, 8));
+    }
+
+    private long expectedCheckpoint(Job job, Task task, int step) {
+        if ("sum_squares".equals(job.getKind()) || "hash_chain".equals(job.getKind())) {
+            if (step <= task.getStartUnit() || step > task.getEndUnit()) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "checkpoint step is outside the task");
+            }
+            if ("sum_squares".equals(job.getKind())) {
+                return TileMath.sumSquares(task.getStartUnit(), step);
+            }
+            return TileMath.hashChain(task.getStartUnit(), step, job.getSeed());
+        }
+        if ("mandelbrot".equals(job.getKind()) && job.getParamsJson() != null) {
+            Map<String, Object> params = readMap(job.getParamsJson());
+            int cols = integer(params, "cols");
+            int rows = integer(params, "rows");
+            int width = integer(params, "width");
+            int height = integer(params, "height");
+            int maxIter = integer(params, "max_iter");
+            int zoom = integer(params, "zoom", 1);
+            int[] rect = TileMath.tileRect(task.getStartUnit(), cols, rows, width, height);
+            int high = rect[3] - rect[1];
+            if (step <= 0 || step > high) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "checkpoint step is outside the task");
+            }
+            return TileMath.foldTileRows(task.getStartUnit(), cols, rows, width, height, maxIter, zoom, step);
+        }
+        throw new ResponseStatusException(HttpStatus.CONFLICT, "this workload has no portable checkpoint");
+    }
+
+    private static String checkpointMismatch(String kind) {
+        if ("hash_chain".equals(kind)) {
+            return "checkpoint does not match the hash chain";
+        }
+        if ("mandelbrot".equals(kind)) {
+            return "checkpoint does not match the tile";
+        }
+        if ("sum_squares".equals(kind)) {
+            return "checkpoint does not match the sum of squares";
+        }
+        return "this workload has no portable checkpoint";
     }
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
@@ -754,14 +790,20 @@ public class TaskService {
         Integer y1 = null;
         Integer checkpointStep = null;
         Long checkpointSum = null;
-        if ("sum_squares".equals(job.getKind())) {
+        boolean portable = "sum_squares".equals(job.getKind()) || "hash_chain".equals(job.getKind());
+        if (portable) {
             TaskCheckpoint saved = checkpoints.findFirstByTask_IdOrderByCreatedAtDesc(task.getId()).orElse(null);
-            if (saved != null && saved.getStep() > task.getStartUnit() && saved.getStep() <= task.getEndUnit()) {
-                long expected = TileMath.sumSquares(task.getStartUnit(), saved.getStep());
-                String hash = kit.sha256(task.getStartUnit() + ":" + saved.getStep() + ":" + expected);
-                if (saved.getSumValue() == expected && hash.equals(saved.getStateHash())) {
-                    checkpointStep = saved.getStep();
-                    checkpointSum = saved.getSumValue();
+            if (saved != null && saved.getWorkload().equals(job.getKind())) {
+                try {
+                    long expected = expectedCheckpoint(job, task, saved.getStep());
+                    String hash = kit.sha256(task.getStartUnit() + ":" + saved.getStep() + ":" + expected);
+                    if (saved.getSumValue() == expected && hash.equals(saved.getStateHash())) {
+                        checkpointStep = saved.getStep();
+                        checkpointSum = saved.getSumValue();
+                    }
+                } catch (IllegalArgumentException | ResponseStatusException ignored) {
+                    checkpointStep = null;
+                    checkpointSum = null;
                 }
             }
         }

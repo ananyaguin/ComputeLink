@@ -30,4 +30,11 @@ class TileMathTest {
         tile[0] = (byte) (tile[0] ^ 0xFF);
         assertFalse(TileMath.spotOk(tile, 0, 2, 2, 48, 48, 16, 1));
     }
+
+    @Test
+    void tileRowFoldMatchesTheRenderedPrefix() {
+        byte[] tile = TileMath.renderTile(0, 2, 2, 48, 48, 16, 1);
+        byte[] row = java.util.Arrays.copyOf(tile, 24);
+        assertEquals(TileMath.fold(row), TileMath.foldTileRows(0, 2, 2, 48, 48, 16, 1, 1));
+    }
 }

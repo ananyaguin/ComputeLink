@@ -1,9 +1,11 @@
 """Prediction API. This process does not assign tasks or own sessions."""
 
+import os
 from typing import Literal
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
 
 from . import predict
@@ -19,6 +21,15 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+
+@app.middleware("http")
+async def require_ai_token(request: Request, call_next):
+    expected = os.environ.get("COMPUTELINK_AI_TOKEN", "")
+    if expected and request.url.path != "/v1/health":
+        if request.headers.get("x-ai-token") != expected:
+            return JSONResponse(status_code=401, content={"detail": "prediction service rejected the caller"})
+    return await call_next(request)
 
 
 class WorkerIn(BaseModel):

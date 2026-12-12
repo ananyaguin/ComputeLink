@@ -31,6 +31,8 @@ computelink:
   sweep-ms: 2000
   scheduler: ${COMPUTELINK_SCHEDULER:eager}
   ai-url: ${COMPUTELINK_AI_URL:http://127.0.0.1:8001}
+  ai-token: ${COMPUTELINK_AI_TOKEN:}
+  account-rate-limit: ${COMPUTELINK_ACCOUNT_RATE_LIMIT:30}
 
 management:
   endpoints:

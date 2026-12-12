@@ -11,8 +11,10 @@ import {
   loadAccount,
   loadTask,
   loadWorker,
+  loadWorkerPrefs,
   saveTask,
   saveWorker,
+  saveWorkerPrefs,
   type Account,
   type WorkerCreds,
 } from "../storage";
@@ -31,6 +33,7 @@ export function Join({ sessionId: routeSessionId, token }: { sessionId: string; 
   const [agreed, setAgreed] = useState(false);
   const [account, setAccount] = useState<Account | null>(() => loadAccount());
   const [contributionLimit, setContributionLimit] = useState(1);
+  const [prefs, setPrefs] = useState(loadWorkerPrefs);
   const [joining, setJoining] = useState(false);
   const [creds, setCreds] = useState<WorkerCreds | null>(() => (routeSessionId ? loadWorker(routeSessionId) : null));
   const [error, setError] = useState("");
@@ -152,18 +155,29 @@ export function Join({ sessionId: routeSessionId, token }: { sessionId: string; 
             if (caught instanceof ApiError && caught.status === 409) handle.cancel();
           });
         };
+        const onCheckpoint = (step: number, sum: number) => {
+          const next = { ...task, checkpoint_step: step, checkpoint_sum: sum };
+          saveTask(active.workerId, next);
+          if (navigator.onLine) {
+            void api.checkpoint(task, active.workerId, active.workerToken, step, sum).catch(() => undefined);
+          }
+        };
         const handle =
           task.kind === "mandelbrot"
             ? runMandelbrot(task, onProgress)
             : task.kind === "sum_squares"
-              ? runSumSquares(task, onProgress, (step, sum) => {
-                  const next = { ...task, checkpoint_step: step, checkpoint_sum: sum };
-                  saveTask(active.workerId, next);
-                  if (navigator.onLine) {
-                    void api.checkpoint(task, active.workerId, active.workerToken, step, sum).catch(() => undefined);
-                  }
-                })
-              : runHashChain({ start: task.start, end: task.end, seed: task.seed }, onProgress);
+              ? runSumSquares(task, onProgress, onCheckpoint, loadWorkerPrefs().gpu)
+              : runHashChain(
+                  {
+                    start: task.start,
+                    end: task.end,
+                    seed: task.seed,
+                    checkpoint_step: task.checkpoint_step,
+                    checkpoint_sum: task.checkpoint_sum,
+                  },
+                  onProgress,
+                  onCheckpoint,
+                );
         state.cancels.push(handle.cancel);
         const result = await handle.promise;
         let ack: { valid: boolean; reason: string };
@@ -218,6 +232,8 @@ export function Join({ sessionId: routeSessionId, token }: { sessionId: string; 
 
     const pump = async () => {
       if (!alive || state.paused || state.benchmarking || state.sessionStatus !== "active") return;
+      if (!navigator.onLine) return;
+      if (document.hidden && !loadWorkerPrefs().background) return;
       if (state.inflight >= state.maxInflight) return;
       state.inflight += 1;
       try {
@@ -232,7 +248,7 @@ export function Join({ sessionId: routeSessionId, token }: { sessionId: string; 
             ? `Claimed tile ${claimedTask.tile ?? claimedTask.start} (${claimedTask.x0 ?? "?"},${claimedTask.y0 ?? "?"}).`
             : claimedTask.kind === "sum_squares"
               ? `Claimed sum of squares ${claimedTask.start.toLocaleString()}–${claimedTask.end.toLocaleString()}${claimedTask.checkpoint_step ? " from a checkpoint" : ""}.`
-              : `Claimed ${claimedTask.start.toLocaleString()}–${claimedTask.end.toLocaleString()}.`,
+              : `Claimed ${claimedTask.start.toLocaleString()}–${claimedTask.end.toLocaleString()}${claimedTask.checkpoint_step ? " from a checkpoint" : ""}.`,
         );
         void execute(claimedTask)
           .catch(fail)
@@ -548,6 +564,8 @@ export function Join({ sessionId: routeSessionId, token }: { sessionId: string; 
         <Stat label="Contribution" value={`${completed} verified task${completed === 1 ? "" : "s"}`} />
         <Stat label="Consent" value="Given before this browser started computing" />
         <Stat label="Task limit" value={String(contributionLimit)} />
+        <Stat label="GPU attempt" value={prefs.gpu ? "Allowed, CPU if it does not match" : "Off"} />
+        <Stat label="Background" value={prefs.background ? "May claim while this tab is hidden" : "No new tasks while this tab is hidden"} />
         <Stat label="Connection" value={socketCopy} />
       </dl>
       <p className="mt-2 text-xs text-muted">
@@ -575,6 +593,32 @@ export function Join({ sessionId: routeSessionId, token }: { sessionId: string; 
           {error}
         </p>
       ) : null}
+      <div className="mt-4 space-y-2 text-sm">
+        <label className="flex items-center gap-2">
+          <input
+            type="checkbox"
+            checked={prefs.gpu}
+            onChange={(event) => {
+              const next = { ...prefs, gpu: event.target.checked };
+              saveWorkerPrefs(next);
+              setPrefs(next);
+            }}
+          />
+          Allow a WebGPU attempt on small sum-of-squares tasks
+        </label>
+        <label className="flex items-center gap-2">
+          <input
+            type="checkbox"
+            checked={prefs.background}
+            onChange={(event) => {
+              const next = { ...prefs, background: event.target.checked };
+              saveWorkerPrefs(next);
+              setPrefs(next);
+            }}
+          />
+          Keep claiming tasks while this tab is in the background
+        </label>
+      </div>
       <div className="mt-4 flex flex-col gap-2 sm:flex-row">
         {participation === "paused" ? (
           <Button className="flex-1" onClick={() => void ctrl.current?.resume()}>

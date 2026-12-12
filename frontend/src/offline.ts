@@ -24,6 +24,10 @@ function openDb(): Promise<IDBDatabase> {
   });
 }
 
+export function shouldDropQueuedResult(status: number): boolean {
+  return status === 409 || status === 401;
+}
+
 export async function queueResult(item: QueuedResult): Promise<void> {
   const db = await openDb();
   await new Promise<void>((resolve, reject) => {
@@ -50,7 +54,7 @@ export async function drainResults(): Promise<number> {
       sent += 1;
       await remove(db, row.id);
     } catch (error) {
-      if (error instanceof ApiError && (error.status === 409 || error.status === 401)) {
+      if (error instanceof ApiError && shouldDropQueuedResult(error.status)) {
         await remove(db, row.id);
       }
     }

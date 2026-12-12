@@ -21,7 +21,13 @@ type Advice = {
   task_id: string | null;
   reasons: string[];
   workers: AdviceWorker[];
-  models: { duration_trained: boolean; failure_trained: boolean; data_source?: string | null; duration_holdout_mae_ms?: number | null };
+  models: {
+    duration_trained: boolean;
+    failure_trained: boolean;
+    data_source?: string | null;
+    duration_model?: string | null;
+    duration_holdout_mae_ms?: number | null;
+  };
 };
 
 function complexity(task: Task, job: Job | undefined): number {
@@ -136,6 +142,7 @@ export function Scheduler({ data }: PanelProps) {
                       ? "Trained on synthetic rows, not production observations"
                       : "Trained on measured rows"
                     : "Not trained"}
+                  {advice.models.duration_model ? ` · ${advice.models.duration_model}` : ""}
                   {advice.models.duration_holdout_mae_ms != null ? ` · holdout MAE ${advice.models.duration_holdout_mae_ms} ms` : ""}
                 </dd>
               </div>

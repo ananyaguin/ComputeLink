@@ -26,7 +26,7 @@ class ScheduleDecisionTest {
 
     @Test
     void unusablePredictionFallsBackAndAHigherEstimateWaits() {
-        AiAdvisor advisor = new AiAdvisor(new ObjectMapper(), "http://127.0.0.1:9", "ai");
+        AiAdvisor advisor = new AiAdvisor(new ObjectMapper(), "http://127.0.0.1:9", "", "ai");
         Worker worker = new Worker();
         worker.setId("worker-1");
         AiAdvisor.Advice down = advisor.advise(worker, java.util.List.of(), "task-1", "hash_chain", 10, 200_000, false, 0);

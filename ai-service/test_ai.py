@@ -160,6 +160,24 @@ class PredictionTest(unittest.TestCase):
         self.assertEqual(models["data_source"], "synthetic")
         self.assertIn("synthetic", models["note"])
         self.assertFalse(models["note"].lower().startswith("production"))
+        self.assertIn(body["duration"]["model"], {"linear", "gradient_boosting"})
+        self.assertIn("linear", body["duration"]["compared_mae_ms"])
+        self.assertIn("gradient_boosting", body["duration"]["compared_mae_ms"])
+
+    def test_token_is_required_only_when_set(self) -> None:
+        os.environ["COMPUTELINK_AI_TOKEN"] = "test-token"
+        try:
+            denied = client.post("/v1/workers/suitability", json=worker("a"))
+            self.assertEqual(denied.status_code, 401)
+            allowed = client.post(
+                "/v1/workers/suitability",
+                json=worker("a"),
+                headers={"X-Ai-Token": "test-token"},
+            )
+            self.assertEqual(allowed.status_code, 200)
+            self.assertEqual(client.get("/v1/health").status_code, 200)
+        finally:
+            os.environ.pop("COMPUTELINK_AI_TOKEN", None)
 
 
 if __name__ == "__main__":

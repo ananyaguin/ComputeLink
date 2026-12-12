@@ -27,16 +27,29 @@ public class AiAdvisor {
     private final HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofMillis(300)).build();
     private final ObjectMapper json;
     private final String aiUrl;
+    private final String aiToken;
     private final String scheduler;
 
     public AiAdvisor(
             ObjectMapper json,
             @Value("${computelink.ai-url:http://127.0.0.1:8001}") String aiUrl,
+            @Value("${computelink.ai-token:}") String aiToken,
             @Value("${computelink.scheduler:eager}") String scheduler
     ) {
         this.json = json;
         this.aiUrl = aiUrl;
+        this.aiToken = aiToken;
         this.scheduler = Schedule.normalize(scheduler);
+    }
+
+    private HttpRequest.Builder post(String path, String body, Duration timeout) {
+        HttpRequest.Builder builder = HttpRequest.newBuilder(URI.create(aiUrl + path))
+                .timeout(timeout)
+                .header("Content-Type", "application/json");
+        if (aiToken != null && !aiToken.isBlank()) {
+            builder.header("X-Ai-Token", aiToken);
+        }
+        return builder.POST(HttpRequest.BodyPublishers.ofString(body));
     }
 
     public String mode() {
@@ -46,11 +59,7 @@ public class AiAdvisor {
     public String trainMeasured(List<Map<String, Object>> rows) {
         try {
             Map<String, Object> body = Map.of("rows", rows, "source", "measured");
-            HttpRequest request = HttpRequest.newBuilder(URI.create(aiUrl + "/v1/train"))
-                    .timeout(Duration.ofSeconds(5))
-                    .header("Content-Type", "application/json")
-                    .POST(HttpRequest.BodyPublishers.ofString(json.writeValueAsString(body)))
-                    .build();
+            HttpRequest request = post("/v1/train", json.writeValueAsString(body), Duration.ofSeconds(5)).build();
             HttpResponse<String> response = http.send(request, HttpResponse.BodyHandlers.ofString());
             if (response.statusCode() != 200) {
                 throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "prediction service rejected training");
@@ -92,11 +101,7 @@ public class AiAdvisor {
             )));
             body.put("history", List.of());
             body.put("benchmark_iters", benchmarkIters);
-            HttpRequest request = HttpRequest.newBuilder(URI.create(aiUrl + "/v1/allocate/recommend"))
-                    .timeout(Duration.ofMillis(300))
-                    .header("Content-Type", "application/json")
-                    .POST(HttpRequest.BodyPublishers.ofString(json.writeValueAsString(body)))
-                    .build();
+            HttpRequest request = post("/v1/allocate/recommend", json.writeValueAsString(body), Duration.ofMillis(300)).build();
             HttpResponse<String> response = http.send(request, HttpResponse.BodyHandlers.ofString());
             if (response.statusCode() != 200) {
                 log.info("prediction service status {}", response.statusCode());

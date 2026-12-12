@@ -216,7 +216,7 @@ public final class Wire {
     public record CheckpointRequest(
             @NotBlank @Size(min = 8, max = 32) String attemptId,
             @NotBlank @Size(min = 8, max = 80) String leaseToken,
-            @Min(0) @Max(100_000) int step,
+            @Min(0) @Max(1_000_000_000) int step,
             @Min(0) long sum
     ) {
     }

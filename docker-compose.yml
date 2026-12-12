@@ -1,5 +1,7 @@
 # Optional deployment sketch. Local development keeps using host MySQL and the
 # commands in README.md. Set DB_PASSWORD and MYSQL_ROOT_PASSWORD in the shell.
+# Set COMPUTELINK_AI_TOKEN so Java and the prediction service share a secret.
+# Port 8001 is not published. Put HTTPS on a proxy in front of 8080 and 5173.
 services:
   mysql:
     image: mysql:8.4
@@ -10,15 +12,29 @@ services:
       MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?set MYSQL_ROOT_PASSWORD}
     ports:
       - "3307:3306"
+    volumes:
+      - computelink-mysql:/var/lib/mysql
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -uroot -p$$MYSQL_ROOT_PASSWORD"]
+      interval: 10s
+      timeout: 5s
+      retries: 20
   ai:
     build: ./ai-service
-    ports:
-      - "8001:8001"
+    environment:
+      COMPUTELINK_AI_TOKEN: ${COMPUTELINK_AI_TOKEN:?set COMPUTELINK_AI_TOKEN}
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8001/v1/health')"]
+      interval: 10s
+      timeout: 3s
+      retries: 10
   java:
     build: ./backend-java
     depends_on:
-      - mysql
-      - ai
+      mysql:
+        condition: service_healthy
+      ai:
+        condition: service_healthy
     environment:
       DB_HOST: mysql
       DB_PORT: 3306
@@ -26,9 +42,21 @@ services:
       DB_USERNAME: computelink
       DB_PASSWORD: ${DB_PASSWORD:?set DB_PASSWORD}
       COMPUTELINK_AI_URL: http://ai:8001
+      COMPUTELINK_AI_TOKEN: ${COMPUTELINK_AI_TOKEN:?set COMPUTELINK_AI_TOKEN}
     ports:
       - "8080:8080"
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://127.0.0.1:8080/api/health"]
+      interval: 10s
+      timeout: 3s
+      retries: 20
   frontend:
     build: ./frontend
+    depends_on:
+      java:
+        condition: service_healthy
     ports:
       - "5173:80"
+
+volumes:
+  computelink-mysql:

@@ -25,9 +25,41 @@ public final class TileMath {
     public static long fold(byte[] data) {
         long acc = 0;
         for (byte value : data) {
-            acc = (acc * MULTIPLIER + (value & 0xFF) + INCREMENT) & MASK;
+            acc = foldByte(acc, value & 0xFF);
         }
         return acc;
+    }
+
+    /** Fold of the first rowCount rows of a tile. The rest of the tile is not stored. */
+    public static long foldTileRows(
+            int index,
+            int cols,
+            int rows,
+            int width,
+            int height,
+            int maxIter,
+            int zoom,
+            int rowCount
+    ) {
+        int[] rect = tileRect(index, cols, rows, width, height);
+        int span = rect[2] - rect[0];
+        int high = rect[3] - rect[1];
+        if (rowCount < 0 || rowCount > high || span <= 0) {
+            throw new IllegalArgumentException("tile rows");
+        }
+        long acc = 0;
+        int done = 0;
+        for (int py = rect[1]; py < rect[3] && done < rowCount; py++) {
+            for (int px = rect[0]; px < rect[2]; px++) {
+                acc = foldByte(acc, escape(px, py, width, height, maxIter, zoom) & 255);
+            }
+            done++;
+        }
+        return acc;
+    }
+
+    private static long foldByte(long acc, int sample) {
+        return (acc * MULTIPLIER + sample + INCREMENT) & MASK;
     }
 
     public static int[] chooseGrid(int width, int height, int tiles, int taskLimit) {

@@ -13,6 +13,7 @@ export function runSumSquares(
   task: { start: number; end: number; checkpoint_step?: number; checkpoint_sum?: number },
   onProgress: (fraction: number) => void,
   onCheckpoint: (step: number, sum: number) => void,
+  allowGpu = true,
 ): { promise: Promise<RunResult & { engine: string }>; cancel: () => void } {
   const worker = new Worker(new URL("./compute.worker.ts", import.meta.url), { type: "module" });
   let settled = false;
@@ -56,6 +57,7 @@ export function runSumSquares(
     end: task.end,
     checkpointStep: task.checkpoint_step,
     checkpointSum: task.checkpoint_sum,
+    allowGpu,
   });
   return {
     promise,
@@ -69,8 +71,9 @@ export function runSumSquares(
 }
 
 export function runHashChain(
-  task: { start: number; end: number; seed: number },
+  task: { start: number; end: number; seed: number; checkpoint_step?: number; checkpoint_sum?: number },
   onProgress: (fraction: number) => void,
+  onCheckpoint?: (step: number, sum: number) => void,
 ): { promise: Promise<RunResult>; cancel: () => void } {
   const worker = new Worker(new URL("./compute.worker.ts", import.meta.url), { type: "module" });
   let settled = false;
@@ -78,9 +81,13 @@ export function runHashChain(
   const promise = new Promise<RunResult>((resolve, reject) => {
     rejectPromise = reject;
     worker.onmessage = (event: MessageEvent) => {
-      const data = event.data as { type?: string; fraction?: number; value?: number; elapsed_ms?: number };
+      const data = event.data as { type?: string; fraction?: number; value?: number; elapsed_ms?: number; step?: number; sum?: number };
       if (data.type === "progress" && typeof data.fraction === "number") {
         onProgress(data.fraction);
+        return;
+      }
+      if (data.type === "checkpoint" && typeof data.step === "number" && typeof data.sum === "number") {
+        onCheckpoint?.(data.step, data.sum);
         return;
       }
       if (data.type === "done" && typeof data.value === "number" && typeof data.elapsed_ms === "number") {
@@ -96,7 +103,14 @@ export function runHashChain(
       reject(new Error("The browser worker failed before finishing the range."));
     };
   });
-  worker.postMessage({ kind: "hash_chain", start: task.start, end: task.end, seed: task.seed });
+  worker.postMessage({
+    kind: "hash_chain",
+    start: task.start,
+    end: task.end,
+    seed: task.seed,
+    checkpointStep: task.checkpoint_step,
+    checkpointSum: task.checkpoint_sum,
+  });
   return {
     promise,
     cancel: () => {

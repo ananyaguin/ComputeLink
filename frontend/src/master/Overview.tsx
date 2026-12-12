@@ -5,6 +5,7 @@ import { ago, shortId, until } from "../format";
 import { shareJoinUrl } from "../origin";
 import { saveMaster } from "../storage";
 import type { Participant } from "../types";
+import { SessionTopology } from "../network";
 import { Button, Card, Empty, Metric, Pill } from "../ui";
 import type { PanelProps } from "./props";
 
@@ -117,6 +118,10 @@ export function Overview({ data, now, masterToken, joinUrl, reload, setJoinUrl, 
           </Button>
         </div>
       </div>
+
+      <Card title="Session topology">
+        <SessionTopology workers={workers} tasks={tasks} />
+      </Card>
 
       <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
         <Metric label="Connected Workers" value={session.connected_workers} hint="Online or paused" />

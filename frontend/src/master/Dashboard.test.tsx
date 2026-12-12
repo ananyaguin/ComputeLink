@@ -8,7 +8,7 @@ const MASTER_KEY = "swarm-ai-master";
 const closeSocket = vi.fn();
 
 vi.mock("../network", () => ({
-  NetworkField: () => null,
+  SessionTopology: () => null,
 }));
 
 vi.mock("../api", async () => {

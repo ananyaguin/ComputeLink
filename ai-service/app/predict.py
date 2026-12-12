@@ -14,6 +14,7 @@ from pathlib import Path
 import joblib
 import numpy as np
 import pandas as pd
+from sklearn.ensemble import GradientBoostingRegressor
 from sklearn.linear_model import LinearRegression, LogisticRegression
 from sklearn.model_selection import train_test_split
 
@@ -240,26 +241,36 @@ def train(rows: list[dict], source: str = "measured") -> dict:
                 features = frame[["complexity", "benchmark_ms", "inflight", "missed_heartbeats"]].fillna(-1.0)
                 target = frame["elapsed_ms"]
                 train_x, test_x, train_y, test_y = train_test_split(features, target, test_size=0.25, random_state=0)
-                model = LinearRegression()
-                model.fit(train_x, train_y)
-                predicted = model.predict(test_x)
-                mae = float(np.mean(np.abs(predicted - test_y.to_numpy())))
-                ss_res = float(np.sum((test_y.to_numpy() - predicted) ** 2))
-                ss_tot = float(np.sum((test_y.to_numpy() - float(np.mean(test_y))) ** 2))
-                r2 = 0.0 if ss_tot == 0 else 1.0 - ss_res / ss_tot
+                compared: dict[str, dict] = {}
+                for name, model in (
+                    ("linear", LinearRegression()),
+                    ("gradient_boosting", GradientBoostingRegressor(random_state=0, n_estimators=40, max_depth=2)),
+                ):
+                    model.fit(train_x, train_y)
+                    predicted = model.predict(test_x)
+                    mae = float(np.mean(np.abs(predicted - test_y.to_numpy())))
+                    ss_res = float(np.sum((test_y.to_numpy() - predicted) ** 2))
+                    ss_tot = float(np.sum((test_y.to_numpy() - float(np.mean(test_y))) ** 2))
+                    r2 = 0.0 if ss_tot == 0 else 1.0 - ss_res / ss_tot
+                    compared[name] = {"mae": mae, "r2": r2, "model": model}
+                chosen = min(compared, key=lambda name: (compared[name]["mae"], 0 if name == "linear" else 1))
                 version = int(meta.get("duration_version", 0)) + 1
-                joblib.dump(model, directory / "duration.joblib")
+                joblib.dump(compared[chosen]["model"], directory / "duration.joblib")
                 meta["duration_version"] = version
+                meta["duration_model"] = chosen
                 meta["duration_rows"] = int(len(frame))
-                meta["duration_mae"] = round(mae, 3)
-                meta["duration_r2"] = round(r2, 4)
+                meta["duration_mae"] = round(compared[chosen]["mae"], 3)
+                meta["duration_r2"] = round(compared[chosen]["r2"], 4)
+                meta["duration_compared_mae_ms"] = {name: round(row["mae"], 3) for name, row in compared.items()}
                 meta["duration_trained_at"] = datetime.now(timezone.utc).isoformat()
                 report["duration"] = {
                     "trained": True,
                     "version": version,
+                    "model": chosen,
                     "rows": int(len(frame)),
-                    "holdout_mae_ms": round(mae, 3),
-                    "holdout_r2": round(r2, 4),
+                    "holdout_mae_ms": round(compared[chosen]["mae"], 3),
+                    "holdout_r2": round(compared[chosen]["r2"], 4),
+                    "compared_mae_ms": meta["duration_compared_mae_ms"],
                 }
         if len(failure_rows) >= MIN_ROWS:
             frame = _failure_frame(failure_rows)
@@ -312,8 +323,10 @@ def status() -> dict:
         "failure_trained": (directory / "failure.joblib").exists() and "failure_version" in meta,
         "duration_version": meta.get("duration_version"),
         "failure_version": meta.get("failure_version"),
+        "duration_model": meta.get("duration_model"),
         "duration_holdout_mae_ms": meta.get("duration_mae"),
         "duration_holdout_r2": meta.get("duration_r2"),
+        "duration_compared_mae_ms": meta.get("duration_compared_mae_ms"),
         "failure_holdout_accuracy": meta.get("failure_holdout_accuracy"),
         "duration_rows": meta.get("duration_rows"),
         "failure_rows": meta.get("failure_rows"),
@@ -366,9 +379,11 @@ def predict_duration(worker: dict, task: dict, history: list[dict], benchmark_it
     predicted = float(model.predict(_duration_features(worker, task))[0])
     predicted = max(0.0, predicted)
     reasons = [
-        f"Linear regression version {meta['duration_version']} predicted {predicted:.1f} ms.",
+        f"{meta.get('duration_model', 'trained')} version {meta['duration_version']} predicted {predicted:.1f} ms.",
         f"It was trained on {meta.get('duration_rows')} submitted rows. Holdout MAE was {meta.get('duration_mae')} ms, R² {meta.get('duration_r2')}.",
     ]
+    if meta.get("data_source") == "synthetic":
+        reasons.append("The holdout figures come from synthetic rows, not production observations.")
     if heuristic["predicted_ms"] is not None:
         reasons.append(f"The heuristic estimate is {heuristic['predicted_ms']} ms ({heuristic['method']}).")
     reasons.append("Java, or whichever coordinator is running, still decides whether to use this number.")

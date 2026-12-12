@@ -102,3 +102,16 @@ export function saveTask(workerId: string, task: ClaimedTask): void {
 export function clearTask(workerId: string): void {
   sessionStorage.removeItem(taskKey(workerId));
 }
+
+const PREFS_KEY = "computelink-worker-prefs";
+
+export type WorkerPrefs = { gpu: boolean; background: boolean };
+
+export function loadWorkerPrefs(): WorkerPrefs {
+  const parsed = read<WorkerPrefs>(localStorage, PREFS_KEY);
+  return { gpu: parsed?.gpu !== false, background: parsed?.background !== false };
+}
+
+export function saveWorkerPrefs(prefs: WorkerPrefs): void {
+  localStorage.setItem(PREFS_KEY, JSON.stringify(prefs));
+}
