@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { ApiError, api, loadDashboard } from "../api";
 import { NetworkField } from "../network";
 import { openSocket, type SocketState } from "../socket";
@@ -42,6 +42,9 @@ function tabTitle(tab: TabId): string {
   return found ? found[1] : "Overview";
 }
 
+export const LEGACY_SESSION_MESSAGE =
+  "This saved session belongs to the previous coordinator and cannot be reopened through the current Java backend. Please create a new session.";
+
 function socketCopy(state: SocketState): string {
   switch (state) {
     case "open":
@@ -61,6 +64,8 @@ function socketCopy(state: SocketState): string {
 
 export function Dashboard() {
   const [creds, setCreds] = useState<MasterCreds | null>(() => loadMaster());
+  const credsRef = useRef(creds);
+  credsRef.current = creds;
   const [data, setData] = useState<DashboardData | null>(null);
   const [config, setConfig] = useState<Config | null>(null);
   const [error, setError] = useState("");
@@ -75,6 +80,7 @@ export function Dashboard() {
 
   const applyCreds = useCallback((next: MasterCreds) => {
     saveMaster(next);
+    credsRef.current = next;
     setCreds(next);
     setError("");
   }, []);
@@ -108,7 +114,20 @@ export function Dashboard() {
     if (!creds) return;
     let alive = true;
     let generation = 0;
+    let poll = 0;
+    let closeSocket = () => {};
+    const stop = () => {
+      alive = false;
+      generation += 1;
+      if (poll !== 0) {
+        window.clearInterval(poll);
+        poll = 0;
+      }
+      closeSocket();
+      closeSocket = () => {};
+    };
     const load = async () => {
+      if (!alive) return;
       const ticket = ++generation;
       try {
         const next = await loadDashboard(creds.sessionId, creds.masterToken);
@@ -116,15 +135,24 @@ export function Dashboard() {
         setData(next);
         setError("");
       } catch (caught) {
-        if (!alive || ticket !== generation) return;
-        const message = caught instanceof Error ? caught.message : "Could not load the session.";
-        setError(message);
-        if (caught instanceof ApiError && caught.status === 401) setData(null);
+        if (!alive) return;
+        if (caught instanceof ApiError && caught.status === 401) {
+          stop();
+          const current = credsRef.current;
+          if (current && current.sessionId === creds.sessionId && current.masterToken === creds.masterToken) {
+            clearMaster();
+            credsRef.current = null;
+            setData(null);
+            setCreds(null);
+            setError(LEGACY_SESSION_MESSAGE);
+          }
+          return;
+        }
+        if (ticket !== generation) return;
+        setError(caught instanceof Error ? caught.message : "Could not load the session.");
       }
     };
-    void load();
-    const poll = window.setInterval(() => void load(), 4000);
-    const disconnect = openSocket(
+    closeSocket = openSocket(
       creds.sessionId,
       { role: "master", master_token: creds.masterToken },
       () => void load(),
@@ -134,12 +162,9 @@ export function Dashboard() {
         if (state === "unauthorized") setError("The master token was rejected.");
       },
     );
-    return () => {
-      alive = false;
-      generation += 1;
-      window.clearInterval(poll);
-      disconnect();
-    };
+    void load();
+    poll = window.setInterval(() => void load(), 4000);
+    return () => stop();
   }, [creds?.sessionId, creds?.masterToken]);
 
   function select(next: TabId) {
