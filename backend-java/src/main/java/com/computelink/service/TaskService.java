@@ -422,7 +422,7 @@ public class TaskService {
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public Wire.RecoverView recover(String sessionId, String masterToken) {
         kit.requireMaster(sessionId, masterToken);
-        int[] counts = sweep();
+        int[] counts = sweep(sessionId);
         return new Wire.RecoverView(counts[0], counts[1]);
     }
 
@@ -450,6 +450,10 @@ public class TaskService {
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public int[] sweep() {
+        return sweep(null);
+    }
+
+    private int[] sweep(String reportSessionId) {
         Settings prefs = kit.settings();
         LocalDateTime now = kit.now();
         double interval = Math.max(prefs.getHeartbeatIntervalS(), 0.001);
@@ -463,6 +467,7 @@ public class TaskService {
             }
             double gap = java.time.Duration.between(worker.getLastSeenAt(), now).toMillis() / 1000.0;
             int missed = (int) Math.floor(gap / interval);
+            String sessionId = worker.getSession().getId();
             if (worker.isConnected() && gap > prefs.getHeartbeatTimeoutS()) {
                 worker.setConnected(false);
                 worker.setMissedHeartbeats(missed);
@@ -472,8 +477,10 @@ public class TaskService {
                         "Worker disconnected: " + worker.getDisplayName() + " missed the heartbeat timeout",
                         EventLog.WARN
                 );
-                changed.add(worker.getSession().getId());
-                offline++;
+                changed.add(sessionId);
+                if (reportSessionId == null || reportSessionId.equals(sessionId)) {
+                    offline++;
+                }
             } else if (worker.getMissedHeartbeats() != missed) {
                 worker.setMissedHeartbeats(missed);
             }
@@ -486,8 +493,11 @@ public class TaskService {
             expire(task, now, "lease expired");
             Job job = task.getJob();
             refresh(job);
-            changed.add(job.getSession().getId());
-            requeued++;
+            String sessionId = job.getSession().getId();
+            changed.add(sessionId);
+            if (reportSessionId == null || reportSessionId.equals(sessionId)) {
+                requeued++;
+            }
         }
         for (String sessionId : changed.stream().distinct().toList()) {
             kit.publish(sessionId, "all");

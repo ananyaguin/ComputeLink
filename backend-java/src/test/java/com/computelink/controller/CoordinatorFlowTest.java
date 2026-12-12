@@ -120,6 +120,35 @@ class CoordinatorFlowTest {
     }
 
     @Test
+    void recoverCountsTheCallingSessionAndStillMarksOtherStaleWorkers() throws Exception {
+        String[] first = createSession("Recover A");
+        String[] second = createSession("Recover B");
+        String[] north = join(first[0], first[2], "North");
+        String[] south = join(second[0], second[2], "South");
+        LocalDateTime stale = LocalDateTime.now(ZoneOffset.UTC).minusMinutes(5);
+        for (String workerId : new String[] {north[0], south[0]}) {
+            Worker stored = workers.findById(workerId).orElseThrow();
+            stored.setLastSeenAt(stale);
+            stored.setConnected(true);
+            workers.save(stored);
+        }
+
+        mockMvc.perform(post("/api/sessions/" + first[0] + "/recover").header("X-Master-Token", first[1]))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.workers_marked_offline").value(1))
+                .andExpect(jsonPath("$.tasks_requeued").value(0));
+        mockMvc.perform(get("/api/sessions/" + first[0] + "/workers").header("X-Master-Token", first[1]))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].status").value("offline"));
+        mockMvc.perform(get("/api/sessions/" + second[0] + "/workers").header("X-Master-Token", second[1]))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].status").value("offline"));
+        mockMvc.perform(post("/api/sessions/" + second[0] + "/recover").header("X-Master-Token", second[1]))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.workers_marked_offline").value(0));
+    }
+
+    @Test
     void claimsValidatesAndRetriesAHashChainTask() throws Exception {
         String[] created = createSession("Hash");
         String[] worker = join(created[0], created[2], "Ada");
