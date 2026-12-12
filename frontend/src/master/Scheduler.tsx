@@ -95,7 +95,7 @@ export function Scheduler({ data }: PanelProps) {
         <dl className="grid gap-3 sm:grid-cols-3 text-sm">
           <div>
             <dt className="text-xs text-muted">Mode</dt>
-            <dd className="mt-1">Eager claim</dd>
+            <dd className="mt-1">{data.config.scheduler ?? "eager"}</dd>
           </div>
           <div>
             <dt className="text-xs text-muted">Model</dt>
@@ -107,13 +107,13 @@ export function Scheduler({ data }: PanelProps) {
           </div>
         </dl>
         <p className="mt-3 text-sm leading-6 text-muted">
-          The coordinator offers the oldest pending task to the first worker that is inside the heartbeat window and not paused. Workers do not assign work to each other. Benchmark times are measured. They are not used to pick a worker.
+          Java assigns work. Eager claim gives the oldest pending task to the worker that asks. Rule mode uses a stored benchmark: above 200 ms takes the smallest range, otherwise the largest. AI mode calls the prediction service and keeps the rule when that call fails or the numbers are unusable. Workers do not assign work to each other.
         </p>
       </Card>
       <Card title="Prediction service">
         {aiState === "down" ? (
           <p className="text-sm text-muted">
-            The prediction service at {aiOrigin()} is not reachable. Assignment stays eager claim. No model output is shown.
+            The prediction service at {aiOrigin()} is not reachable. Java keeps assigning tasks with the {data.config.scheduler ?? "eager"} scheduler. No model output is shown.
           </p>
         ) : aiState === "loading" || advice == null ? (
           <p className="text-sm text-muted">Asking the prediction service for a recommendation.</p>
@@ -206,7 +206,7 @@ export function Scheduler({ data }: PanelProps) {
                 <Stat label="Reliability" value={reliability == null ? "—" : `${Math.round(reliability * 100)}%`} note={decided === 0 ? "No finished attempts" : `${ok} verified, ${bad} failed or expired`} />
               </dl>
               <p className="mt-3 text-sm leading-6 text-muted">
-                Why this worker: it was not selected by a model. If it holds a task, it claimed the oldest one that was still pending. Logical processors reported: {worker.hardware_concurrency ?? "not reported"}.
+                Measured data for this worker. Logical processors reported by the browser: {worker.hardware_concurrency ?? "not reported"}. Assignment reasons are the coordinator events that start with strategy=.
               </p>
             </Card>
           );

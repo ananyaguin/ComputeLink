@@ -143,6 +143,7 @@ export type Config = {
   frontend_port: number;
   backend_port: number;
   note: string;
+  scheduler?: string;
 };
 
 export type CreatedSession = {

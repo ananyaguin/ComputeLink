@@ -1,7 +1,7 @@
 /** Backend calls use this origin. The page origin is only the worker UI. */
 export function backendOrigin(): string {
   const configured = import.meta.env.VITE_BACKEND_PORT;
-  const port = typeof configured === "string" && configured.length > 0 ? configured : "8000";
+  const port = typeof configured === "string" && configured.length > 0 ? configured : "8080";
   const host = window.location.hostname;
   const name = host === "localhost" || host === "127.0.0.1" || host === "::1" ? "127.0.0.1" : host;
   const proto = window.location.protocol === "https:" ? "https:" : "http:";
