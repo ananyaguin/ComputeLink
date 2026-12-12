@@ -11,7 +11,7 @@ import type { PanelProps } from "./props";
 
 export function Overview({ data, now, masterToken, joinUrl, reload, setJoinUrl, reportError }: PanelProps) {
   const [pending, setPending] = useState("");
-  const [copied, setCopied] = useState(false);
+  const [copyNote, setCopyNote] = useState("");
   const [copyError, setCopyError] = useState("");
   const [help, setHelp] = useState(false);
   const [people, setPeople] = useState<Participant[]>([]);
@@ -53,22 +53,37 @@ export function Overview({ data, now, masterToken, joinUrl, reload, setJoinUrl, 
     }
   }
 
+  function inviteField(): HTMLInputElement | null {
+    const node = document.getElementById("join-link");
+    return node instanceof HTMLInputElement ? node : null;
+  }
+
   async function copyLink() {
     setCopyError("");
+    const url = inviteField()?.value || shared;
     try {
-      await navigator.clipboard.writeText(shared);
-      setCopied(true);
-      window.setTimeout(() => setCopied(false), 1500);
+      await navigator.clipboard.writeText(url);
+      setCopyNote("Copied the full address.");
     } catch {
-      const node = document.getElementById("join-link");
-      const selection = window.getSelection();
-      if (node && selection) {
-        const range = document.createRange();
-        range.selectNodeContents(node);
-        selection.removeAllRanges();
-        selection.addRange(range);
-      }
-      setCopyError("Clipboard permission was denied. The link is selected so you can copy it.");
+      const field = inviteField();
+      field?.focus();
+      field?.select();
+      setCopyError("Clipboard permission was denied. The address is selected so you can copy it.");
+    }
+  }
+
+  async function shareLink() {
+    setCopyError("");
+    if (typeof navigator.share !== "function") {
+      setCopyError("Sharing is not available in this browser. Copy the address instead.");
+      return;
+    }
+    try {
+      await navigator.share({ url: shared });
+      setCopyNote("Share sheet opened with the full address.");
+    } catch (error) {
+      if (error instanceof DOMException && error.name === "AbortError") return;
+      setCopyError("Could not open the share sheet. Copy the address instead.");
     }
   }
 
@@ -230,11 +245,24 @@ export function Overview({ data, now, masterToken, joinUrl, reload, setJoinUrl, 
               <QRCodeSVG value={shared} size={148} bgColor="#ffffff" fgColor="#0B1220" level="M" />
             </div>
             <div className="min-w-0">
-              <a id="join-link" className="break-all font-mono text-xs text-accent underline-offset-2 hover:underline" href={shared}>
+              <a className="break-all font-mono text-xs text-accent underline-offset-2 hover:underline" href={shared}>
                 {shared}
               </a>
+              <input
+                id="join-link"
+                readOnly
+                className="mt-2 w-full rounded-lg border border-line bg-ink px-2 py-1 font-mono text-xs"
+                value={shared}
+                aria-label="Invitation address"
+                onFocus={(event) => event.currentTarget.select()}
+              />
               <div className="mt-3 flex flex-wrap gap-2">
-                <Button onClick={() => void copyLink()}>{copied ? "Copied" : "Copy Link"}</Button>
+                <Button onClick={() => void copyLink()}>Copy</Button>
+                {typeof navigator.share === "function" ? (
+                  <Button tone="ghost" onClick={() => void shareLink()}>
+                    Share
+                  </Button>
+                ) : null}
                 <Button tone="ghost" disabled={pending !== ""} onClick={() => void rotate()}>
                   Regenerate Link
                 </Button>
@@ -242,6 +270,7 @@ export function Overview({ data, now, masterToken, joinUrl, reload, setJoinUrl, 
                   Network help
                 </Button>
               </div>
+              {copyNote ? <p className="mt-3 text-sm text-ok">{copyNote}</p> : null}
               {copyError ? (
                 <p role="alert" className="mt-3 text-sm text-bad">
                   {copyError}

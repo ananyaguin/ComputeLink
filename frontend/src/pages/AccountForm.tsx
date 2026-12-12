@@ -16,10 +16,24 @@ export function AccountForm({ onReady }: { onReady: (account: Account) => void }
       className="space-y-3"
       onSubmit={(event) => {
         event.preventDefault();
-        setPending(true);
+        event.stopPropagation();
         setError("");
+        const normalized = email.trim().toLowerCase();
+        if (!/^[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}$/.test(normalized)) {
+          setError("enter a valid email address");
+          return;
+        }
+        if (mode === "register" && (password.length < 8 || password.length > 72 || !/[A-Za-z]/.test(password) || !/\d/.test(password))) {
+          setError("use at least 8 characters with a letter and a digit");
+          return;
+        }
+        if (mode === "register" && !displayName.trim()) {
+          setError("Enter a name.");
+          return;
+        }
+        setPending(true);
         const action =
-          mode === "register" ? api.register(email, password, displayName) : api.login(email, password);
+          mode === "register" ? api.register(normalized, password, displayName) : api.login(normalized, password);
         void action
           .then((result) => {
             const account: Account = {

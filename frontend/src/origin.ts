@@ -32,13 +32,25 @@ export function shareHost(pageHost: string, lanIp: string): string {
   return pageHost || lanIp;
 }
 
+/** Private IPv4 addresses become a nip.io name so chat apps treat the link as a URL. */
+export function linkHost(host: string): string {
+  const match = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(host);
+  if (!match) return host;
+  const parts = match.slice(1).map(Number);
+  if (parts.some((part) => part > 255)) return host;
+  const [first, second] = parts;
+  const privateAddress =
+    first === 10 || (first === 192 && second === 168) || (first === 172 && second >= 16 && second <= 31);
+  return privateAddress ? `${host}.nip.io` : host;
+}
+
 /** Join links use a reachable host and the port this page is actually served on. */
 export function shareJoinUrl(serverUrl: string, lanIp: string): string {
   if (!serverUrl) return serverUrl;
   try {
     const parsed = new URL(serverUrl);
-    parsed.protocol = window.location.protocol;
-    parsed.hostname = shareHost(window.location.hostname, lanIp);
+    parsed.protocol = window.location.protocol === "https:" ? "https:" : "http:";
+    parsed.hostname = linkHost(shareHost(window.location.hostname, lanIp));
     parsed.port = window.location.port;
     return parsed.toString();
   } catch {

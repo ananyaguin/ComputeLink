@@ -6,6 +6,7 @@ export default defineConfig({
   plugins: [react(), tailwindcss()],
   server: {
     host: true,
+    allowedHosts: [".nip.io"],
     port: 5173,
     proxy: {
       "/api": {

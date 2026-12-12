@@ -6,6 +6,7 @@ import { drainResults, queueResult } from "../offline";
 import { Cancelled, runHashChain, runMandelbrot, runSumSquares } from "../runTask";
 import { openSocket, type SocketState } from "../socket";
 import {
+  clearAccount,
   clearTask,
   clearWorker,
   loadAccount,
@@ -57,11 +58,6 @@ export function Join({ sessionId: routeSessionId, token }: { sessionId: string; 
   }, []);
 
   useEffect(() => {
-    if (creds) {
-      setLoadingInfo(false);
-      setBenchmarkMs(creds.benchmarkMs);
-      return;
-    }
     if (!token) {
       setLoadingInfo(false);
       setInfoError("Open the invitation link from the owner. A session id alone is not enough.");
@@ -73,14 +69,13 @@ export function Join({ sessionId: routeSessionId, token }: { sessionId: string; 
       .then((next) => {
         if (!alive) return;
         setSessionId(next.session_id);
+        setInfo(next);
+        setSessionStatus(next.status);
         const saved = loadWorker(next.session_id);
         if (saved) {
           setCreds(saved);
           setBenchmarkMs(saved.benchmarkMs);
-          return;
         }
-        setInfo(next);
-        setSessionStatus(next.status);
       })
       .catch((caught: unknown) => {
         if (!alive) return;
@@ -92,7 +87,7 @@ export function Join({ sessionId: routeSessionId, token }: { sessionId: string; 
     return () => {
       alive = false;
     };
-  }, [routeSessionId, token, creds]);
+  }, [routeSessionId, token]);
 
   useEffect(() => {
     const currentCreds = credsRef.current;
@@ -421,6 +416,14 @@ export function Join({ sessionId: routeSessionId, token }: { sessionId: string; 
   }, [creds?.workerId]);
 
   async function join() {
+    if (!account) {
+      setError("Create an account or log in before joining.");
+      return;
+    }
+    if (!agreed) {
+      setError("Consent is required before this browser joins.");
+      return;
+    }
     setJoining(true);
     setError("");
     try {
@@ -463,7 +466,6 @@ export function Join({ sessionId: routeSessionId, token }: { sessionId: string; 
   if (!creds) {
     return (
       <Shell>
-        <p className="text-xs uppercase tracking-wide text-muted">Worker</p>
         {loadingInfo ? <p className="mt-6 text-sm">Checking the invitation…</p> : null}
         {infoError ? (
           <p role="alert" className="mt-6 text-sm text-bad">
@@ -471,58 +473,71 @@ export function Join({ sessionId: routeSessionId, token }: { sessionId: string; 
           </p>
         ) : null}
         {info ? (
-          <form
-            className="mt-6 space-y-4"
-            onSubmit={(event) => {
-              event.preventDefault();
-              void join();
-            }}
-          >
+          <div className="mt-4 space-y-4">
             <div>
-              <h2 className="text-lg font-semibold">{info.name}</h2>
-              {info.description ? <p className="mt-1 text-sm text-muted">{info.description}</p> : null}
+              <p className="text-xs uppercase tracking-wide text-muted">Worker</p>
+              <h2 className="mt-1 text-lg font-semibold">{info.name}</h2>
               <p className="mt-1 font-mono text-xs text-muted">{shortId(info.session_id)}</p>
               <div className="mt-2">
                 <Pill value={info.status} />
               </div>
             </div>
-            <p className="text-sm leading-6 text-muted">{info.work_description}</p>
+            <p className="text-sm leading-6 text-muted">
+              Join this session to help process supported computing tasks using your browser. Your browser performs the assigned work locally. You can pause or leave at any time.
+            </p>
             <DeviceHints />
-            <p className="text-sm leading-6 text-muted">{info.consent}</p>
+            <details className="text-sm text-muted">
+              <summary className="cursor-pointer text-text">Technical details</summary>
+              <ul className="mt-2 list-disc space-y-1 pl-4">
+                <li>Supported work is a hash chain, a Mandelbrot tile, or a sum of squares. The coordinator checks each result.</li>
+                <li>CPU use is only while this page is open. Closing the browser stops the work.</li>
+                <li>Memory figures are a browser hint, not free RAM, and are not pooled with other devices.</li>
+                <li>WebGPU is used only for a small sum of squares when it matches the CPU result.</li>
+                <li>A checkpoint can resume a hash chain or a sum of squares. A Mandelbrot tile starts over.</li>
+                <li>Offline mode does not receive new tasks. A finished result can be sent after reconnect.</li>
+              </ul>
+            </details>
             {account ? (
-              <p className="text-sm">Signed in as {account.email}</p>
+              <p className="text-sm">Signed in as {account.displayName} · {account.email}</p>
             ) : (
               <AccountForm onReady={setAccount} />
             )}
-            <p className="text-xs text-muted">{info.connected_workers} workers currently in the heartbeat window.</p>
-            <Field label="Name shown to the master" hint="Optional. A short name is generated if you leave this blank.">
-              <input className={inputClass} value={name} maxLength={40} onChange={(event) => setName(event.target.value)} />
-            </Field>
-            <Field label="Concurrent tasks">
-              <select
-                className={inputClass}
-                value={contributionLimit}
-                onChange={(event) => setContributionLimit(Number(event.target.value))}
-              >
-                <option value={1}>1</option>
-                <option value={2}>2</option>
-                <option value={3}>3</option>
-                <option value={4}>4</option>
-              </select>
-            </Field>
-            <label className="flex items-start gap-2 text-sm">
-              <input className="mt-1" type="checkbox" checked={agreed} onChange={(event) => setAgreed(event.target.checked)} />
-              <span>I understand and I want this browser to participate.</span>
-            </label>
-            <Button type="submit" disabled={!agreed || joining || !account}>
-              {joining ? "Joining…" : "Join as Worker"}
-            </Button>
+            <form
+              className="space-y-3"
+              onSubmit={(event) => {
+                event.preventDefault();
+                void join();
+              }}
+            >
+              <Field label="Name shown to the owner" hint="Optional.">
+                <input className={inputClass} value={name} maxLength={40} onChange={(event) => setName(event.target.value)} />
+              </Field>
+              <Field label="Concurrent tasks">
+                <select
+                  className={inputClass}
+                  value={contributionLimit}
+                  onChange={(event) => setContributionLimit(Number(event.target.value))}
+                >
+                  <option value={1}>1</option>
+                  <option value={2}>2</option>
+                  <option value={3}>3</option>
+                  <option value={4}>4</option>
+                </select>
+              </Field>
+              <label className="flex items-start gap-2 text-sm">
+                <input className="mt-1" type="checkbox" checked={agreed} onChange={(event) => setAgreed(event.target.checked)} />
+                <span>I agree to let this browser work on tasks for this session.</span>
+              </label>
+              <Button type="submit" disabled={!agreed || joining || !account}>
+                {joining ? "Joining…" : "Join"}
+              </Button>
+            </form>
             {error ? (
               <p role="alert" className="text-sm text-bad">
                 {error}
               </p>
             ) : null}
-          </form>
+          </div>
         ) : null}
       </Shell>
     );
@@ -537,7 +552,7 @@ export function Join({ sessionId: routeSessionId, token }: { sessionId: string; 
         <p className="text-sm text-muted">Worker · {creds.displayName}</p>
         <Pill value={workerStatus} />
       </div>
-      <h2 className="mt-2 text-lg font-semibold">Session {shortId(sessionId)}</h2>
+      <h2 className="mt-2 text-lg font-semibold">{info?.name ?? `Session ${shortId(sessionId)}`}</h2>
       <p className="mt-1 text-sm text-muted">
         Session is {sessionStatus}. {socketCopy}. Last heartbeat {heartbeatAt || "pending"}.
       </p>
@@ -553,13 +568,33 @@ export function Join({ sessionId: routeSessionId, token }: { sessionId: string; 
       {sessionStatus === "stopped" ? (
         <p className="mt-3 text-sm">The session is stopped. This page will not claim new tasks.</p>
       ) : null}
-      {account ? <p className="mt-2 text-sm text-muted">Account {account.email}</p> : null}
+      {account ? (
+        <p className="mt-2 flex flex-wrap items-center gap-3 text-sm text-muted">
+          <span>
+            {account.displayName} · {account.email}
+          </span>
+          <button
+            type="button"
+            className="underline"
+            onClick={() => {
+              const userToken = account.token;
+              void api.logout(userToken).finally(() => {
+                clearAccount();
+                setAccount(null);
+              });
+            }}
+          >
+            Log out
+          </button>
+        </p>
+      ) : null}
       <p className="mt-2 text-sm text-muted">
         {typeof navigator !== "undefined" && navigator.onLine ? "Online. New tasks come from the coordinator." : "Offline. This page will not ask for new tasks. A result already started can be saved here and sent after reconnect. Closing the browser stops the work."}
       </p>
       <dl className="mt-4 grid grid-cols-2 gap-3 text-sm">
         <Stat label="Logical processors" value={creds.hardwareConcurrency == null ? "not reported" : String(creds.hardwareConcurrency)} />
-        <Stat label="Device memory hint" value={creds.deviceMemoryGb == null ? "not reported" : `${creds.deviceMemoryGb} GB`} />
+        {creds.deviceMemoryGb == null ? null : <Stat label="Device memory hint" value={`${creds.deviceMemoryGb} GB`} />}
+        <Stat label="WebGPU" value={"gpu" in navigator ? "Available in this browser" : "Not available"} />
         <Stat label="Browser" value={creds.browser} />
         <Stat label="Device type" value={`${creds.deviceType}, inferred from the user agent`} />
         <Stat label="Benchmark" value={benchmarkMs == null ? "running or not stored" : formatMs(benchmarkMs)} />
@@ -579,7 +614,7 @@ export function Join({ sessionId: routeSessionId, token }: { sessionId: string; 
         {current ? (
           <>
             <p className="text-sm">
-              Task {shortId(current.task_id)} · {fraction > 0 ? "Calculating" : "Assigned"} ·{" "}
+              {current.kind.replaceAll("_", " ")} · Task {shortId(current.task_id)} · {fraction > 0 ? "Calculating" : "Assigned"} ·{" "}
               {current.kind === "mandelbrot"
                 ? `tile ${current.x0 ?? 0},${current.y0 ?? 0} · ${Math.max(0, (current.x1 ?? 0) - (current.x0 ?? 0))}×${Math.max(0, (current.y1 ?? 0) - (current.y0 ?? 0))}`
                 : `steps ${current.start.toLocaleString()}–${current.end.toLocaleString()}`}
@@ -587,6 +622,9 @@ export function Join({ sessionId: routeSessionId, token }: { sessionId: string; 
             <div className="mt-2 h-2 rounded-full bg-panel">
               <div className="h-1.5 rounded-full bg-accent" style={{ width: `${Math.round(fraction * 100)}%` }} />
             </div>
+            <p className="mt-2 text-xs text-muted">
+              {current.checkpoint_step == null ? "No checkpoint on this task." : `Checkpoint saved at step ${current.checkpoint_step}.`}
+            </p>
           </>
         ) : (
           <p className="text-sm text-muted">{participation === "paused" ? "Computing is paused." : "Waiting for a task."}</p>
@@ -684,10 +722,12 @@ function DeviceHints() {
         <dt className="text-xs text-muted">CPU cores hint</dt>
         <dd>{device.hardware_concurrency ?? "not reported"}</dd>
       </div>
-      <div>
-        <dt className="text-xs text-muted">Memory hint</dt>
-        <dd>{device.device_memory_gb == null ? "not reported" : `${device.device_memory_gb} GB`}</dd>
-      </div>
+      {device.device_memory_gb == null ? null : (
+        <div>
+          <dt className="text-xs text-muted">Memory hint</dt>
+          <dd>{device.device_memory_gb} GB</dd>
+        </div>
+      )}
     </dl>
   );
 }

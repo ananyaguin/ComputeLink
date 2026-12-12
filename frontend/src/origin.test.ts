@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { shareHost, shareJoinUrl } from "./origin";
+import { linkHost, shareHost, shareJoinUrl } from "./origin";
 
 describe("shareHost", () => {
   it("keeps the page host when that host is already on the LAN", () => {
@@ -16,12 +16,26 @@ describe("shareHost", () => {
   });
 });
 
+describe("linkHost", () => {
+  it("turns a private address into a hostname", () => {
+    expect(linkHost("192.168.1.9")).toBe("192.168.1.9.nip.io");
+    expect(linkHost("10.0.0.4")).toBe("10.0.0.4.nip.io");
+    expect(linkHost("172.16.0.2")).toBe("172.16.0.2.nip.io");
+    expect(linkHost("8.8.8.8")).toBe("8.8.8.8");
+    expect(linkHost("localhost")).toBe("localhost");
+  });
+});
+
 describe("shareJoinUrl", () => {
-  it("uses the port of this page", () => {
+  it("copies an absolute http URL on a hostname chats can link", () => {
     const link = shareJoinUrl("http://127.0.0.1:5173/join/abc", "192.168.1.9");
+    expect(link.startsWith("http://")).toBe(true);
+    expect(/\s|…|\.{3}/.test(link)).toBe(false);
     const parsed = new URL(link);
-    expect(parsed.port).toBe(window.location.port);
+    expect(parsed.hostname).toBe("192.168.1.9.nip.io");
     expect(parsed.pathname).toBe("/join/abc");
-    expect(parsed.hostname === "192.168.1.9" || parsed.hostname === window.location.hostname).toBe(true);
+    expect(parsed.search).toBe("");
+    expect(parsed.port).toBe(window.location.port);
+    expect(link).not.toContain("token=");
   });
 });
