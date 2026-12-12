@@ -41,7 +41,7 @@ cp .env.example .env
 | `DB_USERNAME` | none | Required. Startup stops when this is blank. |
 | `DB_PASSWORD` | none | Required for a password-protected account. Never commit the real value. |
 
-Hibernate `ddl-auto` is `none`. Flyway creates the coordinator tables. A failed MySQL connection stops startup. The process does not switch to SQLite or H2.
+Hibernate `ddl-auto` is `none`. Flyway creates the coordinator tables. JPA entities map those tables and do not change them. A failed MySQL connection stops startup. The process does not switch to SQLite or H2.
 
 Load the variables into the shell, then start the app:
 
