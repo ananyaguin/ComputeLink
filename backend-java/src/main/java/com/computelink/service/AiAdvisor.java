@@ -15,7 +15,9 @@ import java.util.Map;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Component;
+import org.springframework.web.server.ResponseStatusException;
 
 @Component
 public class AiAdvisor {
@@ -39,6 +41,27 @@ public class AiAdvisor {
 
     public String mode() {
         return scheduler;
+    }
+
+    public String trainMeasured(List<Map<String, Object>> rows) {
+        try {
+            Map<String, Object> body = Map.of("rows", rows, "source", "measured");
+            HttpRequest request = HttpRequest.newBuilder(URI.create(aiUrl + "/v1/train"))
+                    .timeout(Duration.ofSeconds(5))
+                    .header("Content-Type", "application/json")
+                    .POST(HttpRequest.BodyPublishers.ofString(json.writeValueAsString(body)))
+                    .build();
+            HttpResponse<String> response = http.send(request, HttpResponse.BodyHandlers.ofString());
+            if (response.statusCode() != 200) {
+                throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "prediction service rejected training");
+            }
+            return response.body();
+        } catch (ResponseStatusException exception) {
+            throw exception;
+        } catch (Exception exception) {
+            log.info("prediction service unavailable");
+            throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "prediction service unavailable");
+        }
     }
 
     public Advice advise(

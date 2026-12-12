@@ -3,9 +3,11 @@ package com.computelink.service;
 import com.computelink.compute.TileMath;
 import com.computelink.domain.EventLog;
 import com.computelink.domain.Job;
+import com.computelink.domain.ScheduleObservation;
 import com.computelink.domain.Session;
 import com.computelink.domain.Settings;
 import com.computelink.domain.Task;
+import com.computelink.domain.TaskCheckpoint;
 import com.computelink.domain.TaskAttempt;
 import com.computelink.domain.TaskResult;
 import com.computelink.domain.Worker;
@@ -13,6 +15,8 @@ import com.computelink.domain.WorkerTelemetry;
 import com.computelink.dto.Wire;
 import com.computelink.repository.EventLogRepository;
 import com.computelink.repository.JobRepository;
+import com.computelink.repository.ScheduleObservationRepository;
+import com.computelink.repository.TaskCheckpointRepository;
 import com.computelink.repository.TaskAttemptRepository;
 import com.computelink.repository.TaskRepository;
 import com.computelink.repository.TaskResultRepository;
@@ -52,6 +56,8 @@ public class TaskService {
     private final WorkerRepository workers;
     private final WorkerTelemetryRepository telemetry;
     private final EventLogRepository eventLogs;
+    private final TaskCheckpointRepository checkpoints;
+    private final ScheduleObservationRepository observations;
     private final ObjectMapper json;
 
     public TaskService(
@@ -63,11 +69,15 @@ public class TaskService {
             WorkerRepository workers,
             WorkerTelemetryRepository telemetry,
             EventLogRepository eventLogs,
+            TaskCheckpointRepository checkpoints,
+            ScheduleObservationRepository observations,
             ObjectMapper json,
             AiAdvisor advisor
     ) {
         this.kit = kit;
         this.advisor = advisor;
+        this.checkpoints = checkpoints;
+        this.observations = observations;
         this.tasks = tasks;
         this.attempts = attempts;
         this.results = results;
@@ -304,6 +314,13 @@ public class TaskService {
             long expected = TileMath.hashChain(task.getStartUnit(), task.getEndUnit(), job.getSeed());
             valid = request.value() == expected;
             reason = valid ? "" : "result did not match the hash chain";
+        } else if ("sum_squares".equals(job.getKind())) {
+            long full = TileMath.sumSquares(task.getStartUnit(), task.getEndUnit());
+            if (full != TileMath.sumSquaresClosed(task.getStartUnit(), task.getEndUnit())) {
+                throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR, "sum of squares check disagreed with the closed form");
+            }
+            valid = request.value() == TileMath.mask32(full);
+            reason = valid ? "" : "result did not match the sum of squares";
         } else if ("mandelbrot".equals(job.getKind())) {
             Map<String, Object> params = readMap(job.getParamsJson());
             byte[] raw = decode(request.pixels());
@@ -365,9 +382,39 @@ public class TaskService {
                     EventLog.WARN
             );
         }
+        observe(job, task, worker, request.elapsedMs(), valid, now);
         refresh(job);
         kit.publish(job.getSession().getId(), "all");
         return new Wire.ResultView(valid, task.getStatus(), task.getId(), reason);
+    }
+
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public void checkpoint(String taskId, String workerId, String token, Wire.CheckpointRequest request) {
+        Worker worker = lockWorker(workerId, token);
+        Task task = lockTask(taskId);
+        LocalDateTime now = kit.now();
+        live(task, worker, request.attemptId(), request.leaseToken(), now);
+        Job job = task.getJob();
+        if (!"sum_squares".equals(job.getKind())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "this workload has no portable checkpoint");
+        }
+        if (request.step() <= task.getStartUnit() || request.step() > task.getEndUnit()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "checkpoint step is outside the task");
+        }
+        long expected = TileMath.sumSquares(task.getStartUnit(), request.step());
+        if (request.sum() != expected) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "checkpoint does not match the sum of squares");
+        }
+        TaskCheckpoint stored = new TaskCheckpoint();
+        stored.setId(kit.newId());
+        stored.setTask(task);
+        stored.setWorker(worker);
+        stored.setWorkload(job.getKind());
+        stored.setStep(request.step());
+        stored.setSumValue(expected);
+        stored.setStateHash(kit.sha256(task.getStartUnit() + ":" + request.step() + ":" + expected));
+        stored.setCreatedAt(now);
+        checkpoints.save(stored);
     }
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
@@ -620,6 +667,10 @@ public class TaskService {
                     Map<String, Object> chunk = new LinkedHashMap<>();
                     chunk.put("start", task.getStartUnit());
                     chunk.put("end", task.getEndUnit());
+                    if ("sum_squares".equals(locked.getKind())
+                            && result.getValue() != TileMath.mask32(TileMath.sumSquares(task.getStartUnit(), task.getEndUnit()))) {
+                        throw new ResponseStatusException(HttpStatus.CONFLICT, "completed sum of squares no longer matches");
+                    }
                     chunk.put("value", result.getValue());
                     chunks.add(chunk);
                 }
@@ -701,6 +752,19 @@ public class TaskService {
         Integer y0 = null;
         Integer x1 = null;
         Integer y1 = null;
+        Integer checkpointStep = null;
+        Long checkpointSum = null;
+        if ("sum_squares".equals(job.getKind())) {
+            TaskCheckpoint saved = checkpoints.findFirstByTask_IdOrderByCreatedAtDesc(task.getId()).orElse(null);
+            if (saved != null && saved.getStep() > task.getStartUnit() && saved.getStep() <= task.getEndUnit()) {
+                long expected = TileMath.sumSquares(task.getStartUnit(), saved.getStep());
+                String hash = kit.sha256(task.getStartUnit() + ":" + saved.getStep() + ":" + expected);
+                if (saved.getSumValue() == expected && hash.equals(saved.getStateHash())) {
+                    checkpointStep = saved.getStep();
+                    checkpointSum = saved.getSumValue();
+                }
+            }
+        }
         if ("mandelbrot".equals(job.getKind()) && job.getParamsJson() != null) {
             Map<String, Object> params = readMap(job.getParamsJson());
             cols = integer(params, "cols");
@@ -737,8 +801,52 @@ public class TaskService {
                 x0,
                 y0,
                 x1,
-                y1
+                y1,
+                checkpointStep,
+                checkpointSum
         );
+    }
+
+    private void observe(Job job, Task task, Worker worker, double elapsedMs, boolean success, LocalDateTime now) {
+        ScheduleObservation row = new ScheduleObservation();
+        row.setId(kit.newId());
+        row.setSession(job.getSession());
+        row.setTaskId(task.getId());
+        row.setWorkerId(worker.getId());
+        row.setKind(job.getKind());
+        row.setUnits(Math.max(0, task.getEndUnit() - task.getStartUnit()));
+        row.setElapsedMs(elapsedMs);
+        row.setBenchmarkMs(worker.getBenchmarkMs());
+        row.setSuccess(success);
+        row.setCreatedAt(now);
+        observations.save(row);
+    }
+
+    @Transactional(readOnly = true)
+    public Map<String, Object> trainMeasured(String sessionId, String masterToken) {
+        kit.requireMaster(sessionId, masterToken);
+        List<ScheduleObservation> rows = observations.findBySession_IdOrderByCreatedAtAsc(sessionId);
+        if (rows.size() < 24) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "need at least 24 measured task durations");
+        }
+        List<Map<String, Object>> payload = new ArrayList<>();
+        for (ScheduleObservation row : rows) {
+            Map<String, Object> item = new LinkedHashMap<>();
+            item.put("elapsed_ms", row.getElapsedMs());
+            item.put("complexity", row.getUnits());
+            item.put("benchmark_ms", row.getBenchmarkMs());
+            item.put("inflight", 0);
+            item.put("missed_heartbeats", 0);
+            item.put("became_unavailable", !row.isSuccess());
+            payload.add(item);
+        }
+        try {
+            return json.readValue(advisor.trainMeasured(payload), MAP);
+        } catch (ResponseStatusException exception) {
+            throw exception;
+        } catch (Exception exception) {
+            throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "prediction service rejected training");
+        }
     }
 
     private Worker lockWorker(String workerId, String token) {

@@ -1,0 +1,34 @@
+# Optional deployment sketch. Local development keeps using host MySQL and the
+# commands in README.md. Set DB_PASSWORD and MYSQL_ROOT_PASSWORD in the shell.
+services:
+  mysql:
+    image: mysql:8.4
+    environment:
+      MYSQL_DATABASE: computelink_db
+      MYSQL_USER: computelink
+      MYSQL_PASSWORD: ${DB_PASSWORD:?set DB_PASSWORD}
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?set MYSQL_ROOT_PASSWORD}
+    ports:
+      - "3307:3306"
+  ai:
+    build: ./ai-service
+    ports:
+      - "8001:8001"
+  java:
+    build: ./backend-java
+    depends_on:
+      - mysql
+      - ai
+    environment:
+      DB_HOST: mysql
+      DB_PORT: 3306
+      DB_NAME: computelink_db
+      DB_USERNAME: computelink
+      DB_PASSWORD: ${DB_PASSWORD:?set DB_PASSWORD}
+      COMPUTELINK_AI_URL: http://ai:8001
+    ports:
+      - "8080:8080"
+  frontend:
+    build: ./frontend
+    ports:
+      - "5173:80"

@@ -202,7 +202,29 @@ def _failure_frame(rows: list[dict]) -> pd.DataFrame:
     return frame
 
 
-def train(rows: list[dict]) -> dict:
+def synthetic_rows(count: int = 48) -> list[dict]:
+    """Labeled stand-in rows. They are not production observations."""
+    rows = []
+    for index in range(count):
+        complexity = 1_000 * (index + 1)
+        benchmark = 20 + (index % 5) * 10
+        rows.append(
+            {
+                "elapsed_ms": round(complexity / 40 + benchmark, 3),
+                "complexity": complexity,
+                "benchmark_ms": benchmark,
+                "inflight": index % 3,
+                "missed_heartbeats": index % 2,
+                "heartbeat_reliability": 1,
+                "recent_failures": 0,
+                "disconnect_count": 0,
+                "became_unavailable": index % 2 == 0,
+            }
+        )
+    return rows
+
+
+def train(rows: list[dict], source: str = "measured") -> dict:
     duration_rows = [row for row in rows if row.get("elapsed_ms") is not None]
     failure_rows = [row for row in rows if "became_unavailable" in row]
     report: dict = {
@@ -266,7 +288,11 @@ def train(rows: list[dict]) -> dict:
                 }
             elif labels.nunique() < 2:
                 report["failure"] = {"trained": False, "reason": "Both available and unavailable outcomes are required."}
-        meta["note"] = "Holdout metrics describe the rows submitted to /v1/train. They are not a scheduling experiment."
+        meta["data_source"] = source if source in {"measured", "synthetic"} else "measured"
+        if meta["data_source"] == "synthetic":
+            meta["note"] = "Holdout metrics describe synthetic rows generated for training practice. They are not production observations."
+        else:
+            meta["note"] = "Holdout metrics describe the measured rows submitted to /v1/train. They are not a scheduling experiment."
         (directory / "meta.json").write_text(json.dumps(meta, indent=2))
     return report
 
@@ -291,7 +317,9 @@ def status() -> dict:
         "failure_holdout_accuracy": meta.get("failure_holdout_accuracy"),
         "duration_rows": meta.get("duration_rows"),
         "failure_rows": meta.get("failure_rows"),
-        "note": "A model is trained only after /v1/train succeeds. Heuristics are used until then.",
+        "data_source": meta.get("data_source"),
+        "note": meta.get("note")
+        or "A model is trained only after /v1/train succeeds. Heuristics are used until then. Synthetic rows are not production observations.",
     }
 
 

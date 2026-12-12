@@ -2,7 +2,8 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { ApiError, api } from "../api";
 import { readDevice } from "../device";
 import { formatMs, shortId } from "../format";
-import { Cancelled, runHashChain, runMandelbrot } from "../runTask";
+import { drainResults, queueResult } from "../offline";
+import { Cancelled, runHashChain, runMandelbrot, runSumSquares } from "../runTask";
 import { openSocket, type SocketState } from "../socket";
 import {
   clearTask,
@@ -125,12 +126,12 @@ export function Join({ sessionId: routeSessionId, token }: { sessionId: string; 
     };
 
     const execute = async (task: ClaimedTask) => {
-      if (task.kind !== "hash_chain" && task.kind !== "mandelbrot") {
+      if (task.kind !== "hash_chain" && task.kind !== "mandelbrot" && task.kind !== "sum_squares") {
         await api.release(task, active.workerId, active.workerToken);
         state.paused = true;
         setParticipation("paused");
         await api.pause(active.workerId, active.workerToken);
-        throw new Error("Stopped. This page only runs the built-in hash chain and Mandelbrot tiles.");
+        throw new Error("Stopped. This page only runs the built-in hash chain, sum of squares, and Mandelbrot tiles.");
       }
       state.held.push(task);
       saveTask(active.workerId, task);
@@ -154,17 +155,42 @@ export function Join({ sessionId: routeSessionId, token }: { sessionId: string; 
         const handle =
           task.kind === "mandelbrot"
             ? runMandelbrot(task, onProgress)
-            : runHashChain({ start: task.start, end: task.end, seed: task.seed }, onProgress);
+            : task.kind === "sum_squares"
+              ? runSumSquares(task, onProgress, (step, sum) => {
+                  const next = { ...task, checkpoint_step: step, checkpoint_sum: sum };
+                  saveTask(active.workerId, next);
+                  if (navigator.onLine) {
+                    void api.checkpoint(task, active.workerId, active.workerToken, step, sum).catch(() => undefined);
+                  }
+                })
+              : runHashChain({ start: task.start, end: task.end, seed: task.seed }, onProgress);
         state.cancels.push(handle.cancel);
         const result = await handle.promise;
-        const ack = await api.result(
-          task,
-          active.workerId,
-          active.workerToken,
-          result.value,
-          result.elapsed_ms,
-          result.pixels,
-        );
+        let ack: { valid: boolean; reason: string };
+        try {
+          ack = await api.result(
+            task,
+            active.workerId,
+            active.workerToken,
+            result.value,
+            result.elapsed_ms,
+            result.pixels,
+          );
+        } catch (caught) {
+          if (!(caught instanceof ApiError) || caught.status === 0) {
+            await queueResult({
+              id: task.attempt_id,
+              task,
+              workerId: active.workerId,
+              token: active.workerToken,
+              value: result.value,
+              elapsedMs: result.elapsed_ms,
+            });
+            push("Saved the result on this browser. It will be sent when the coordinator is reachable.");
+            return;
+          }
+          throw caught;
+        }
         if (!alive) return;
         setLastTaskMs(result.elapsed_ms);
         push(
@@ -204,7 +230,9 @@ export function Join({ sessionId: routeSessionId, token }: { sessionId: string; 
         push(
           claimedTask.kind === "mandelbrot"
             ? `Claimed tile ${claimedTask.tile ?? claimedTask.start} (${claimedTask.x0 ?? "?"},${claimedTask.y0 ?? "?"}).`
-            : `Claimed ${claimedTask.start.toLocaleString()}–${claimedTask.end.toLocaleString()}.`,
+            : claimedTask.kind === "sum_squares"
+              ? `Claimed sum of squares ${claimedTask.start.toLocaleString()}–${claimedTask.end.toLocaleString()}${claimedTask.checkpoint_step ? " from a checkpoint" : ""}.`
+              : `Claimed ${claimedTask.start.toLocaleString()}–${claimedTask.end.toLocaleString()}.`,
         );
         void execute(claimedTask)
           .catch(fail)
@@ -218,6 +246,14 @@ export function Join({ sessionId: routeSessionId, token }: { sessionId: string; 
     };
 
     const boot = async () => {
+      void drainResults().then((sent) => {
+        if (alive && sent > 0) push(`Sent ${sent} result${sent === 1 ? "" : "s"} saved while offline.`);
+      });
+      window.addEventListener("online", () => {
+        void drainResults().then((sent) => {
+          if (alive && sent > 0) push(`Sent ${sent} result${sent === 1 ? "" : "s"} saved while offline.`);
+        });
+      });
       try {
         await beat();
         if (!alive) return;
@@ -498,6 +534,9 @@ export function Join({ sessionId: routeSessionId, token }: { sessionId: string; 
         <p className="mt-3 text-sm">The session is stopped. This page will not claim new tasks.</p>
       ) : null}
       {account ? <p className="mt-2 text-sm text-muted">Account {account.email}</p> : null}
+      <p className="mt-2 text-sm text-muted">
+        {typeof navigator !== "undefined" && navigator.onLine ? "Online. New tasks come from the coordinator." : "Offline. This page will not ask for new tasks. A result already started can be saved here and sent after reconnect. Closing the browser stops the work."}
+      </p>
       <dl className="mt-4 grid grid-cols-2 gap-3 text-sm">
         <Stat label="Logical processors" value={creds.hardwareConcurrency == null ? "not reported" : String(creds.hardwareConcurrency)} />
         <Stat label="Device memory hint" value={creds.deviceMemoryGb == null ? "not reported" : `${creds.deviceMemoryGb} GB`} />

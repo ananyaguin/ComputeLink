@@ -207,7 +207,17 @@ public final class Wire {
             Integer x0,
             Integer y0,
             Integer x1,
-            Integer y1
+            Integer y1,
+            Integer checkpointStep,
+            Long checkpointSum
+    ) {
+    }
+
+    public record CheckpointRequest(
+            @NotBlank @Size(min = 8, max = 32) String attemptId,
+            @NotBlank @Size(min = 8, max = 80) String leaseToken,
+            @Min(0) @Max(100_000) int step,
+            @Min(0) long sum
     ) {
     }
 

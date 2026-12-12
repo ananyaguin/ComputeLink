@@ -9,6 +9,14 @@ import org.junit.jupiter.api.Test;
 class TileMathTest {
 
     @Test
+    void sumOfSquaresMatchesTheClosedForm() {
+        assertEquals(TileMath.sumSquares(0, 4), TileMath.sumSquaresClosed(0, 4));
+        assertEquals(14, TileMath.sumSquares(0, 4));
+        assertEquals(TileMath.sumSquares(3, 20), TileMath.sumSquaresClosed(3, 20));
+        assertEquals(TileMath.mask32(TileMath.sumSquares(0, 1000)), TileMath.mask32(TileMath.sumSquaresClosed(0, 1000)));
+    }
+
+    @Test
     void hashChainMatchesTheShared32BitStep() {
         assertEquals(1_015_568_748L, TileMath.hashChain(0, 1, 1));
     }

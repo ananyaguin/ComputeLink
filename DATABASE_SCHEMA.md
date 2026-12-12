@@ -1,0 +1,9 @@
+# Database
+
+Flyway versions V1 through V5 are applied in order. Applied files are not edited.
+
+V1 is the original coordinator tables: sessions, workers, jobs, tasks, attempts, results, events, telemetry.
+
+V2 is the settings row. V3 indexes the invitation token hash. V4 adds users, login tokens, session membership, an optional session owner, a participant cap, and a worker contribution limit.
+
+V5 adds `task_checkpoints` and `schedule_observations`. Checkpoints reference the task and the worker. Observations reference the session and store the task id, worker id, workload, unit count, elapsed time, optional benchmark, and whether the result was accepted. Existing rows were not deleted or rewritten.

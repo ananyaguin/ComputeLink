@@ -7,7 +7,7 @@ import { Button, Card, Empty, Field, Pill, inputClass } from "../ui";
 import type { ImageTile } from "../types";
 import type { PanelProps } from "./props";
 
-type Kind = "mandelbrot" | "hash_chain";
+type Kind = "mandelbrot" | "hash_chain" | "sum_squares";
 type Quality = "draft" | "standard" | "fine";
 
 const qualityIters: Record<Quality, number> = { draft: 40, standard: 80, fine: 160 };
@@ -48,13 +48,16 @@ export function Jobs({ data, now, masterToken, reload, reportError }: PanelProps
           tiles,
           quality,
         });
-      } else {
+      } else if (kind === "hash_chain" || kind === "sum_squares") {
         await api.createJob(data.session.id, masterToken, {
           name,
           kind,
           total_units: total,
           chunk_size: chunk,
         });
+      } else {
+        const unexpected: never = kind;
+        throw new Error(unexpected);
       }
       setOpen(false);
       await reload();
@@ -123,13 +126,16 @@ export function Jobs({ data, now, masterToken, reload, reportError }: PanelProps
                 className={inputClass}
                 value={kind}
                 onChange={(event) => {
-                  const next = event.target.value === "hash_chain" ? "hash_chain" : "mandelbrot";
-                  setKind(next);
-                  setName(next === "mandelbrot" ? "Mandelbrot set" : "Range scan");
+                  const next = event.target.value;
+                  const kindNext: Kind =
+                    next === "hash_chain" ? "hash_chain" : next === "sum_squares" ? "sum_squares" : "mandelbrot";
+                  setKind(kindNext);
+                  setName(kindNext === "mandelbrot" ? "Mandelbrot set" : kindNext === "sum_squares" ? "Sum of squares" : "Range scan");
                 }}
               >
                 <option value="mandelbrot">Mandelbrot rendering</option>
                 <option value="hash_chain">Hash chain</option>
+                <option value="sum_squares">Sum of squares</option>
               </select>
             </Field>
             <Field label="Name">
@@ -160,7 +166,7 @@ export function Jobs({ data, now, masterToken, reload, reportError }: PanelProps
                   <input className={inputClass} type="number" min={1} max={500} value={tiles} onChange={(event) => setTiles(Number(event.target.value))} required />
                 </Field>
               </>
-            ) : (
+            ) : kind === "hash_chain" || kind === "sum_squares" ? (
               <>
                 <Field label="Total steps">
                   <input className={inputClass} type="number" min={1} value={total} onChange={(event) => setTotal(Number(event.target.value))} required />
@@ -169,7 +175,7 @@ export function Jobs({ data, now, masterToken, reload, reportError }: PanelProps
                   <input className={inputClass} type="number" min={1} value={chunk} onChange={(event) => setChunk(Number(event.target.value))} required />
                 </Field>
               </>
-            )}
+            ) : null}
             <div className="flex gap-2 md:col-span-2">
               <Button type="submit" disabled={pending}>
                 {pending ? "Starting…" : "Start Job"}

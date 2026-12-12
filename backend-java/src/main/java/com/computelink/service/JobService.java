@@ -25,7 +25,7 @@ import org.springframework.web.server.ResponseStatusException;
 @Service
 public class JobService {
 
-    private static final Set<String> KINDS = Set.of("hash_chain", "mandelbrot");
+    private static final Set<String> KINDS = Set.of("hash_chain", "mandelbrot", "sum_squares");
     private static final Set<String> QUALITIES = Set.of("draft", "standard", "fine");
     private static final TypeReference<Map<String, Object>> MAP = new TypeReference<>() {
     };
@@ -68,9 +68,12 @@ public class JobService {
         }
         Settings prefs = kit.settings();
         LocalDateTime now = kit.now();
-        Job job = "mandelbrot".equals(kind)
-                ? mandelbrot(session, request, prefs, now)
-                : hashChain(session, request, prefs, now);
+        Job job = switch (kind) {
+            case "mandelbrot" -> mandelbrot(session, request, prefs, now);
+            case "sum_squares" -> sumSquares(session, request, prefs, now);
+            case "hash_chain" -> hashChain(session, request, prefs, now);
+            default -> throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "unsupported job kind");
+        };
         kit.publish(session.getId(), "jobs");
         return view(job);
     }
@@ -183,10 +186,24 @@ public class JobService {
         return job;
     }
 
+    private Job sumSquares(Session session, Wire.JobRequest request, Settings prefs, LocalDateTime now) {
+        if (request.totalUnits() == null || request.chunkSize() == null) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "sum of squares jobs need total_units and chunk_size");
+        }
+        if (request.totalUnits() > 100_000) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "sum of squares jobs are limited to 100000 steps so the total stays exact");
+        }
+        return ranged(session, request, prefs, now, "sum_squares", "Sum of squares");
+    }
+
     private Job hashChain(Session session, Wire.JobRequest request, Settings prefs, LocalDateTime now) {
         if (request.totalUnits() == null || request.chunkSize() == null) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "hash chain jobs need total_units and chunk_size");
         }
+        return ranged(session, request, prefs, now, "hash_chain", "Hash chain");
+    }
+
+    private Job ranged(Session session, Wire.JobRequest request, Settings prefs, LocalDateTime now, String kind, String fallbackName) {
         if (request.chunkSize() > prefs.getMaxChunk()) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "chunk size exceeds the limit of " + prefs.getMaxChunk());
         }
@@ -203,12 +220,12 @@ public class JobService {
         Job job = new Job();
         job.setId(kit.newId());
         job.setSession(session);
-        job.setName(kit.cleanName(request.name(), "Hash chain", 60));
-        job.setKind("hash_chain");
+        job.setName(kit.cleanName(request.name(), fallbackName, 60));
+        job.setKind(kind);
         job.setStatus(Job.QUEUED);
         job.setTotalUnits(request.totalUnits());
         job.setChunkSize(request.chunkSize());
-        job.setSeed(kit.randomSeed());
+        job.setSeed("hash_chain".equals(kind) ? kit.randomSeed() : 0);
         job.setCreatedAt(now);
         jobs.save(job);
         for (int[] range : ranges) {

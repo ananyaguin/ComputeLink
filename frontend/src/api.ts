@@ -239,6 +239,10 @@ export const api = {
     }),
   claim: (sessionId: string, workerId: string, token: string) =>
     workerRequest<{ task: ClaimedTask | null }>(`/api/sessions/${sessionId}/tasks/claim`, workerId, token),
+  checkpoint: (task: ClaimedTask, workerId: string, token: string, step: number, sum: number) =>
+    workerRequest<void>(`/api/tasks/${task.task_id}/checkpoint`, workerId, token, {
+      body: { attempt_id: task.attempt_id, lease_token: task.lease_token, step, sum },
+    }),
   progress: (task: ClaimedTask, workerId: string, token: string, fraction: number) =>
     workerRequest<{ ok: boolean; status: string }>(`/api/tasks/${task.task_id}/progress`, workerId, token, {
       body: { attempt_id: task.attempt_id, lease_token: task.lease_token, fraction },

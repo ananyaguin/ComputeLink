@@ -222,6 +222,8 @@ export type ClaimedTask = {
   y0?: number;
   x1?: number;
   y1?: number;
+  checkpoint_step?: number;
+  checkpoint_sum?: number;
 };
 
 export type Heartbeat = {

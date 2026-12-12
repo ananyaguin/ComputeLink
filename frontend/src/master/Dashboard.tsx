@@ -384,7 +384,10 @@ function Welcome({
         <div className="flex flex-1 flex-col items-start justify-center py-16">
           <h1 className="max-w-xl text-4xl font-semibold tracking-tight sm:text-5xl">Your Computing Power. Connected.</h1>
           <p className="mt-4 max-w-lg text-base text-muted">
-            Connect devices, distribute workloads, and orchestrate computing intelligently.
+            An owner creates a session. Contributors join with an invitation, consent, and then run tasks in their own browsers. Java assigns the work and checks the results. The Python service only recommends a worker.
+          </p>
+          <p className="mt-3 max-w-lg text-sm text-muted">
+            This does not pool the RAM or GPU memory of other computers. A closed browser stops computing and cannot receive new tasks. A result already running can be saved on that device and sent after it reconnects.
           </p>
           <a className="mt-6 text-sm text-muted underline-offset-2 hover:text-text hover:underline" href="/account">
             Register or log in

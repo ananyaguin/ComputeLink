@@ -122,4 +122,35 @@ public final class TileMath {
         }
         return iteration;
     }
+
+    /** Sum of i² for i in [start, end). Exact for end <= 100_000. */
+    public static long sumSquares(int start, int end) {
+        if (start < 0 || end < start || end > 100_000) {
+            throw new IllegalArgumentException("sum of squares range");
+        }
+        long sum = 0;
+        for (int index = start; index < end; index++) {
+            sum += (long) index * index;
+        }
+        return sum;
+    }
+
+    public static long sumSquaresClosed(int start, int end) {
+        if (start < 0 || end < start || end > 100_000) {
+            throw new IllegalArgumentException("sum of squares range");
+        }
+        return formula(end) - formula(start);
+    }
+
+    public static long mask32(long value) {
+        return value & MASK;
+    }
+
+    private static long formula(int n) {
+        if (n <= 0) {
+            return 0;
+        }
+        long m = n;
+        return (m - 1) * m * (2 * m - 1) / 6;
+    }
 }

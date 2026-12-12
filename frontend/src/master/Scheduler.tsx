@@ -21,7 +21,7 @@ type Advice = {
   task_id: string | null;
   reasons: string[];
   workers: AdviceWorker[];
-  models: { duration_trained: boolean; failure_trained: boolean };
+  models: { duration_trained: boolean; failure_trained: boolean; data_source?: string | null; duration_holdout_mae_ms?: number | null };
 };
 
 function complexity(task: Task, job: Job | undefined): number {
@@ -130,7 +130,14 @@ export function Scheduler({ data }: PanelProps) {
               </div>
               <div>
                 <dt className="text-xs text-muted">Duration model</dt>
-                <dd className="mt-1">{advice.models.duration_trained ? "Trained on submitted rows" : "Not trained"}</dd>
+                <dd className="mt-1">
+                  {advice.models.duration_trained
+                    ? advice.models.data_source === "synthetic"
+                      ? "Trained on synthetic rows, not production observations"
+                      : "Trained on measured rows"
+                    : "Not trained"}
+                  {advice.models.duration_holdout_mae_ms != null ? ` · holdout MAE ${advice.models.duration_holdout_mae_ms} ms` : ""}
+                </dd>
               </div>
             </dl>
             <div className="mt-4 overflow-x-auto">

@@ -147,5 +147,20 @@ class PredictionTest(unittest.TestCase):
         self.assertIn("None were invented", body["note"])
 
 
+    def test_synthetic_training_is_labeled(self) -> None:
+        from app.predict import synthetic_rows
+
+        response = client.post("/v1/train", json={"rows": synthetic_rows(), "source": "synthetic"})
+        self.assertEqual(response.status_code, 200)
+        body = response.json()
+        self.assertTrue(body["duration"]["trained"])
+        self.assertGreaterEqual(body["duration"]["rows"], 24)
+        self.assertIn("holdout_mae_ms", body["duration"])
+        models = client.get("/v1/models").json()
+        self.assertEqual(models["data_source"], "synthetic")
+        self.assertIn("synthetic", models["note"])
+        self.assertFalse(models["note"].lower().startswith("production"))
+
+
 if __name__ == "__main__":
     unittest.main()

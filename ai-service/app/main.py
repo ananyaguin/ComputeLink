@@ -1,5 +1,7 @@
 """Prediction API. This process does not assign tasks or own sessions."""
 
+from typing import Literal
+
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, ConfigDict, Field
@@ -75,6 +77,7 @@ class TrainRow(BaseModel):
 class TrainIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
     rows: list[TrainRow] = Field(max_length=20_000)
+    source: Literal["measured", "synthetic"] = "measured"
 
 
 class RunIn(BaseModel):
@@ -146,7 +149,7 @@ def recommend(body: RecommendIn) -> dict:
 
 @app.post("/v1/train")
 def train(body: TrainIn) -> dict:
-    return predict.train([row.model_dump() for row in body.rows])
+    return predict.train([row.model_dump() for row in body.rows], body.source)
 
 
 @app.post("/v1/experiments/score")

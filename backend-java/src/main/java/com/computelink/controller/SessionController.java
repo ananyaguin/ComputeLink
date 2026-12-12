@@ -8,6 +8,7 @@ import com.computelink.service.SessionService;
 import com.computelink.service.TaskService;
 import jakarta.validation.Valid;
 import java.util.List;
+import java.util.Map;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -25,6 +26,14 @@ public class SessionController {
 
     private final SessionService sessions;
     private final TaskService tasks;
+
+    @PostMapping("/{sessionId}/schedule/train")
+    public Map<String, Object> train(
+            @PathVariable String sessionId,
+            @RequestHeader(value = "X-Master-Token", required = false) String masterToken
+    ) {
+        return tasks.trainMeasured(sessionId, masterToken);
+    }
 
     public SessionController(SessionService sessions, TaskService tasks) {
         this.sessions = sessions;

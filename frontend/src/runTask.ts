@@ -9,6 +9,65 @@ export class Cancelled extends Error {
 
 export type RunResult = { value: number; elapsed_ms: number; pixels?: Uint8Array };
 
+export function runSumSquares(
+  task: { start: number; end: number; checkpoint_step?: number; checkpoint_sum?: number },
+  onProgress: (fraction: number) => void,
+  onCheckpoint: (step: number, sum: number) => void,
+): { promise: Promise<RunResult & { engine: string }>; cancel: () => void } {
+  const worker = new Worker(new URL("./compute.worker.ts", import.meta.url), { type: "module" });
+  let settled = false;
+  let rejectPromise: (error: Error) => void = () => undefined;
+  const promise = new Promise<RunResult & { engine: string }>((resolve, reject) => {
+    rejectPromise = reject;
+    worker.onmessage = (event: MessageEvent) => {
+      const data = event.data as {
+        type?: string;
+        fraction?: number;
+        value?: number;
+        elapsed_ms?: number;
+        step?: number;
+        sum?: number;
+        engine?: string;
+      };
+      if (data.type === "progress" && typeof data.fraction === "number") {
+        onProgress(data.fraction);
+        return;
+      }
+      if (data.type === "checkpoint" && typeof data.step === "number" && typeof data.sum === "number") {
+        onCheckpoint(data.step, data.sum);
+        return;
+      }
+      if (data.type === "done" && typeof data.value === "number" && typeof data.elapsed_ms === "number") {
+        settled = true;
+        worker.terminate();
+        resolve({ value: data.value, elapsed_ms: data.elapsed_ms, engine: data.engine ?? "cpu" });
+      }
+    };
+    worker.onerror = () => {
+      if (settled) return;
+      settled = true;
+      worker.terminate();
+      reject(new Error("The browser worker failed before finishing the sum."));
+    };
+  });
+  worker.postMessage({
+    kind: "sum_squares",
+    start: task.start,
+    end: task.end,
+    checkpointStep: task.checkpoint_step,
+    checkpointSum: task.checkpoint_sum,
+  });
+  return {
+    promise,
+    cancel: () => {
+      if (settled) return;
+      settled = true;
+      worker.terminate();
+      rejectPromise(new Cancelled());
+    },
+  };
+}
+
 export function runHashChain(
   task: { start: number; end: number; seed: number },
   onProgress: (fraction: number) => void,

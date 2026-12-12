@@ -4,6 +4,7 @@ import com.computelink.dto.Wire;
 import com.computelink.service.TaskService;
 import jakarta.validation.Valid;
 import java.util.List;
+import java.util.Map;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -43,6 +44,17 @@ public class TaskController {
             @RequestHeader(value = "X-Master-Token", required = false) String masterToken
     ) {
         return tasks.get(taskId, masterToken);
+    }
+
+    @PostMapping("/api/tasks/{taskId}/checkpoint")
+    public Map<String, Boolean> checkpoint(
+            @PathVariable String taskId,
+            @RequestHeader(value = "X-Worker-Id", required = false) String workerId,
+            @RequestHeader(value = "X-Worker-Token", required = false) String workerToken,
+            @Valid @RequestBody Wire.CheckpointRequest request
+    ) {
+        tasks.checkpoint(taskId, workerId, workerToken, request);
+        return Map.of("ok", true);
     }
 
     @PostMapping("/api/tasks/{taskId}/progress")

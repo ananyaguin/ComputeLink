@@ -22,7 +22,7 @@ import org.springframework.web.server.ResponseStatusException;
 public class WorkerService {
 
     static final String WORK_DESCRIPTION =
-            "Each task is either a fixed 32-bit hash chain or one tile of a Mandelbrot image. "
+            "Each task is a fixed 32-bit hash chain, one Mandelbrot tile, or a sum of squares. "
                     + "The steps run in a Web Worker on this device. The coordinator checks a hash chain in full, "
                     + "and checks a Mandelbrot tile by its checksum plus a sample of pixels. It stores the pixels this browser computed. "
                     + "Workers never download or run arbitrary code.";

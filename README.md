@@ -19,10 +19,13 @@ ComputeLink lets a small group of ordinary devices share one computational job w
 
 The Java coordinator is the only assigner. It divides a job into tasks, chooses a pending task for the worker that asks, and attaches a lease and an attempt token. The worker computes in a background thread of the browser and posts the result. The coordinator accepts that result only when the attempt is still current and the value passes validation. Completed Mandelbrot tiles are painted on the master from the pixels the workers returned. A Python FastAPI service on port 8001 can recommend a worker. Java ignores that recommendation when the service is down or the numbers are unusable. The original Python coordinator remains in `backend/` as a behavioral reference. The React app calls Java on port 8080.
 
-Two workloads are implemented:
+Three workloads are implemented. None of them run code uploaded by a user.
 
 - **Hash chain.** A fixed 32-bit linear congruential sequence. The browser and the coordinator use the same integer arithmetic, and the coordinator recomputes the chain in full.
 - **Mandelbrot tiles.** The master chooses image size, zoom, iterations, and tile count. Each task is one rectangle. The worker returns one byte per pixel plus a checksum. The coordinator checks the checksum and a sample of pixels, then stores the worker’s bytes. The master canvas assembles those bytes. The coordinator does not draw the displayed image.
+- **Sum of squares.** Each task sums i² over an integer range up to 100,000. Java checks the value against the closed form, and a worker can store an integer prefix checkpoint. A small range may try WebGPU and is kept only when it matches the CPU sum.
+
+The other documents in the repository root describe architecture, scheduling, checkpoints, offline behavior, the API, the schema, security, deployment, tests, and what is still unfinished. Local development still uses the Java process on 8080, the React app on 5173, and the optional prediction service on 8001. `docker-compose.yml` is an additional deployment sketch. It does not replace that local setup.
 
 ## Key Features
 
