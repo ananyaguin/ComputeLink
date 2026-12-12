@@ -1,6 +1,8 @@
 # ComputeLink Java coordinator foundation
 
-This module is the first Java process for ComputeLink. It listens on port **8080**. The Python coordinator on port 8000 and the prediction service on port 8001 are unchanged. This process does not read `backend/data/swarm.db` and does not create business tables.
+This module is the Java coordinator foundation. It listens on port **8080**. The Python coordinator on port 8000 and the prediction service on port 8001 are unchanged. This process does not read `backend/data/swarm.db`.
+
+Flyway applies `src/main/resources/db/migration` to `computelink_db` on startup. Hibernate `ddl-auto` stays `none`.
 
 | Piece | Version |
 | --- | --- |
@@ -39,7 +41,7 @@ cp .env.example .env
 | `DB_USERNAME` | none | Required. Startup stops when this is blank. |
 | `DB_PASSWORD` | none | Required for a password-protected account. Never commit the real value. |
 
-Hibernate `ddl-auto` is `none`. A failed MySQL connection stops startup. The process does not switch to SQLite or H2.
+Hibernate `ddl-auto` is `none`. Flyway creates the coordinator tables. A failed MySQL connection stops startup. The process does not switch to SQLite or H2.
 
 Load the variables into the shell, then start the app:
 
