@@ -6,7 +6,7 @@ export type TaskStatus =
   | "FAILED"
   | "REQUEUED";
 
-export type SessionStatus = "created" | "active" | "stopped";
+export type SessionStatus = "created" | "active" | "paused" | "completed" | "stopped";
 export type WorkerStatus = "online" | "paused" | "offline" | "left";
 export type JobStatus = "queued" | "running" | "completed" | "needs_attention";
 
@@ -163,6 +163,32 @@ export type JoinInfo = {
   consent: string;
   connected_workers: number;
   join_token_expires_at: string;
+};
+
+export type MemberSession = {
+  id: string;
+  name: string;
+  description: string;
+  status: SessionStatus;
+  role: "OWNER" | "CONTRIBUTOR";
+  participants: number;
+  online: number;
+  offline: number;
+  jobs: number;
+  pending_tasks: number;
+  running_tasks: number;
+  completed_tasks: number;
+  failed_tasks: number;
+};
+
+export type Participant = {
+  user_id: string;
+  email: string;
+  display_name: string;
+  role: "OWNER" | "CONTRIBUTOR";
+  worker_id: string | null;
+  consented_at: string | null;
+  removed_at: string | null;
 };
 
 export type JoinResult = {

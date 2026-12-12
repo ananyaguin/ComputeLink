@@ -12,6 +12,8 @@ const taskLabels: Record<TaskStatus, string> = {
 const sessionLabels: Record<SessionStatus, string> = {
   created: "Created",
   active: "Active",
+  paused: "Paused",
+  completed: "Completed",
   stopped: "Stopped",
 };
 
@@ -49,6 +51,8 @@ export function sessionLabel(status: SessionStatus): string {
   switch (status) {
     case "created":
     case "active":
+    case "paused":
+    case "completed":
     case "stopped":
       return sessionLabels[status];
     default: {

@@ -7,13 +7,16 @@ import { openSocket, type SocketState } from "../socket";
 import {
   clearTask,
   clearWorker,
+  loadAccount,
   loadTask,
   loadWorker,
   saveTask,
   saveWorker,
+  type Account,
   type WorkerCreds,
 } from "../storage";
 import type { ClaimedTask, JoinInfo, SessionStatus, WorkerStatus } from "../types";
+import { AccountForm } from "./AccountForm";
 import { Button, Field, Mark, Pill, inputClass } from "../ui";
 
 type Participation = "active" | "paused";
@@ -25,6 +28,8 @@ export function Join({ sessionId: routeSessionId, token }: { sessionId: string; 
   const [loadingInfo, setLoadingInfo] = useState(true);
   const [name, setName] = useState("");
   const [agreed, setAgreed] = useState(false);
+  const [account, setAccount] = useState<Account | null>(() => loadAccount());
+  const [contributionLimit, setContributionLimit] = useState(1);
   const [joining, setJoining] = useState(false);
   const [creds, setCreds] = useState<WorkerCreds | null>(() => (routeSessionId ? loadWorker(routeSessionId) : null));
   const [error, setError] = useState("");
@@ -364,11 +369,17 @@ export function Join({ sessionId: routeSessionId, token }: { sessionId: string; 
     setError("");
     try {
       const device = readDevice();
-      const joined = await api.join(sessionId, {
-        token,
-        display_name: name,
-        ...device,
-      });
+      const joined = await api.join(
+        sessionId,
+        {
+          token,
+          display_name: name,
+          consent: true,
+          contribution_limit: contributionLimit,
+          ...device,
+        },
+        account?.token,
+      );
       const next: WorkerCreds = {
         sessionId,
         workerId: joined.worker_id,
@@ -422,15 +433,32 @@ export function Join({ sessionId: routeSessionId, token }: { sessionId: string; 
             <p className="text-sm leading-6 text-muted">{info.work_description}</p>
             <DeviceHints />
             <p className="text-sm leading-6 text-muted">{info.consent}</p>
+            {account ? (
+              <p className="text-sm">Signed in as {account.email}</p>
+            ) : (
+              <AccountForm onReady={setAccount} />
+            )}
             <p className="text-xs text-muted">{info.connected_workers} workers currently in the heartbeat window.</p>
             <Field label="Name shown to the master" hint="Optional. A short name is generated if you leave this blank.">
               <input className={inputClass} value={name} maxLength={40} onChange={(event) => setName(event.target.value)} />
+            </Field>
+            <Field label="Concurrent tasks">
+              <select
+                className={inputClass}
+                value={contributionLimit}
+                onChange={(event) => setContributionLimit(Number(event.target.value))}
+              >
+                <option value={1}>1</option>
+                <option value={2}>2</option>
+                <option value={3}>3</option>
+                <option value={4}>4</option>
+              </select>
             </Field>
             <label className="flex items-start gap-2 text-sm">
               <input className="mt-1" type="checkbox" checked={agreed} onChange={(event) => setAgreed(event.target.checked)} />
               <span>I understand and I want this browser to participate.</span>
             </label>
-            <Button type="submit" disabled={!agreed || joining}>
+            <Button type="submit" disabled={!agreed || joining || !account}>
               {joining ? "Joining…" : "Join as Worker"}
             </Button>
             {error ? (
@@ -460,9 +488,16 @@ export function Join({ sessionId: routeSessionId, token }: { sessionId: string; 
       {sessionStatus === "created" ? (
         <p className="mt-3 text-sm">The master has not started the session. You can stay joined. Work begins when it is active.</p>
       ) : null}
+      {sessionStatus === "paused" ? (
+        <p className="mt-3 text-sm">The session is paused. This page will not claim new tasks. Saved results stay saved.</p>
+      ) : null}
+      {sessionStatus === "completed" ? (
+        <p className="mt-3 text-sm">The session is completed. Saved results stay saved.</p>
+      ) : null}
       {sessionStatus === "stopped" ? (
         <p className="mt-3 text-sm">The session is stopped. This page will not claim new tasks.</p>
       ) : null}
+      {account ? <p className="mt-2 text-sm text-muted">Account {account.email}</p> : null}
       <dl className="mt-4 grid grid-cols-2 gap-3 text-sm">
         <Stat label="Logical processors" value={creds.hardwareConcurrency == null ? "not reported" : String(creds.hardwareConcurrency)} />
         <Stat label="Device memory hint" value={creds.deviceMemoryGb == null ? "not reported" : `${creds.deviceMemoryGb} GB`} />
@@ -472,6 +507,9 @@ export function Join({ sessionId: routeSessionId, token }: { sessionId: string; 
         <Stat label="Last task" value={formatMs(lastTaskMs)} />
         <Stat label="Completed tasks" value={String(completed)} />
         <Stat label="Contribution" value={`${completed} verified task${completed === 1 ? "" : "s"}`} />
+        <Stat label="Consent" value="Given before this browser started computing" />
+        <Stat label="Task limit" value={String(contributionLimit)} />
+        <Stat label="Connection" value={socketCopy} />
       </dl>
       <p className="mt-2 text-xs text-muted">
         These figures are what the browser reports or what this page measured. They are not CPU utilization or free RAM.

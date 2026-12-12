@@ -24,6 +24,7 @@ vi.mock("../api", async () => {
         scheduler: "eager",
       })),
       createSession: vi.fn(),
+      participants: vi.fn(async () => []),
     },
     loadDashboard: vi.fn(),
   };

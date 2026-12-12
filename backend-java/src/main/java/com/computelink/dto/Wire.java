@@ -24,7 +24,9 @@ public final class Wire {
             @DecimalMin("0") @DecimalMax("600000") Double lastTaskMs,
             @Size(max = 300) String userAgent,
             @Size(max = 40) String browser,
-            @Size(max = 16) String deviceType
+            @Size(max = 16) String deviceType,
+            Boolean consent,
+            @Min(1) @Max(4) Integer contributionLimit
     ) {
     }
 
@@ -260,5 +262,33 @@ public final class Wire {
     }
 
     public record DisconnectView(boolean ok, String workerId, String status) {
+    }
+
+    public record ParticipantView(
+            String userId,
+            String email,
+            String displayName,
+            String role,
+            String workerId,
+            String consentedAt,
+            String removedAt
+    ) {
+    }
+
+    public record MemberSessionView(
+            String id,
+            String name,
+            String description,
+            String status,
+            String role,
+            int participants,
+            int online,
+            int offline,
+            int jobs,
+            int pendingTasks,
+            int runningTasks,
+            int completedTasks,
+            int failedTasks
+    ) {
     }
 }

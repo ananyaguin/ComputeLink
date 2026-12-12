@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { ApiError, api, loadDashboard } from "../api";
 import { NetworkField } from "../network";
 import { openSocket, type SocketState } from "../socket";
-import { clearMaster, loadMaster, saveMaster, type MasterCreds } from "../storage";
+import { clearMaster, loadAccount, loadMaster, saveMaster, type MasterCreds } from "../storage";
 import { Button, Field, Icon, Mark, Pill, inputClass, type IconName } from "../ui";
 import { Analytics } from "./Analytics";
 import { Fleet } from "./Fleet";
@@ -13,7 +13,7 @@ import { Scheduler } from "./Scheduler";
 import { SettingsPanel } from "./SettingsPanel";
 import { Tasks } from "./Tasks";
 import type { PanelProps } from "./props";
-import type { Config, DashboardData } from "../types";
+import type { Config, DashboardData, MemberSession } from "../types";
 
 const TABS = [
   ["overview", "Overview", "overview"],
@@ -193,7 +193,7 @@ export function Dashboard() {
         onCreate={async (name, description) => {
           setCreating(true);
           try {
-            const created = await api.createSession(name, description);
+            const created = await api.createSession(name, description, loadAccount()?.token);
             applyCreds({
               sessionId: created.session.id,
               masterToken: created.master_token,
@@ -386,6 +386,10 @@ function Welcome({
           <p className="mt-4 max-w-lg text-base text-muted">
             Connect devices, distribute workloads, and orchestrate computing intelligently.
           </p>
+          <a className="mt-6 text-sm text-muted underline-offset-2 hover:text-text hover:underline" href="/account">
+            Register or log in
+          </a>
+          <AccountSessions />
           <Button className="mt-8 px-5 py-3" onClick={onOpen}>
             Create Computing Session
           </Button>
@@ -455,5 +459,50 @@ function Welcome({
         </div>
       ) : null}
     </main>
+  );
+}
+
+function AccountSessions() {
+  const account = loadAccount();
+  const token = account?.token ?? "";
+  const [rows, setRows] = useState<MemberSession[]>([]);
+  useEffect(() => {
+    if (!token) return;
+    let live = true;
+    void api.mySessions(token)
+      .then((next) => {
+        if (live) setRows(next);
+      })
+      .catch(() => {
+        if (live) setRows([]);
+      });
+    return () => {
+      live = false;
+    };
+  }, [token]);
+
+  if (!account) return null;
+  const created = rows.filter((row) => row.status === "created").length;
+  const active = rows.filter((row) => row.status === "active").length;
+  return (
+    <section className="mt-8 w-full max-w-2xl rounded-2xl border border-line bg-card/90 p-4 backdrop-blur">
+      <p className="text-sm">
+        {account.displayName} · {account.email}
+      </p>
+      <p className="mt-1 text-xs text-muted">
+        {created} created · {active} active · {rows.length} memberships
+      </p>
+      {rows.length === 0 ? (
+        <p className="mt-3 text-sm text-muted">No sessions for this account yet.</p>
+      ) : (
+        <ul className="mt-3 space-y-2">
+          {rows.map((row) => (
+            <li key={row.id} className="text-sm">
+              {row.name} · {row.role.toLowerCase()} · {row.status} · {row.online} online · {row.offline} offline · {row.pending_tasks} pending · {row.running_tasks} running · {row.completed_tasks} completed · {row.failed_tasks} failed
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
   );
 }

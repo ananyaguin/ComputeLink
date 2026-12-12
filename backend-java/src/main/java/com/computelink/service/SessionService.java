@@ -2,8 +2,10 @@ package com.computelink.service;
 
 import com.computelink.domain.EventLog;
 import com.computelink.domain.Session;
+import com.computelink.domain.SessionMember;
 import com.computelink.domain.Settings;
 import com.computelink.domain.Task;
+import com.computelink.domain.User;
 import com.computelink.domain.Worker;
 import com.computelink.dto.CreateSessionRequest;
 import com.computelink.dto.CreatedSessionResponse;
@@ -11,6 +13,7 @@ import com.computelink.dto.SessionResponse;
 import com.computelink.dto.Wire;
 import com.computelink.repository.EventLogRepository;
 import com.computelink.repository.JobRepository;
+import com.computelink.repository.SessionMemberRepository;
 import com.computelink.repository.SessionRepository;
 import com.computelink.repository.TaskRepository;
 import com.computelink.repository.WorkerRepository;
@@ -24,6 +27,7 @@ import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
 import java.time.temporal.ChronoUnit;
+import java.util.ArrayList;
 import java.util.Base64;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
@@ -56,7 +60,9 @@ public class SessionService {
     private final JobRepository jobs;
     private final TaskRepository tasks;
     private final EventLogRepository events;
+    private final SessionMemberRepository members;
     private final CoordinatorKit kit;
+    private final AccountService accounts;
     private final AiAdvisor advisor;
     private final SecureRandom random = new SecureRandom();
 
@@ -66,7 +72,9 @@ public class SessionService {
             JobRepository jobs,
             TaskRepository tasks,
             EventLogRepository events,
+            SessionMemberRepository members,
             CoordinatorKit kit,
+            AccountService accounts,
             AiAdvisor advisor
     ) {
         this.sessions = sessions;
@@ -74,12 +82,15 @@ public class SessionService {
         this.jobs = jobs;
         this.tasks = tasks;
         this.events = events;
+        this.members = members;
         this.kit = kit;
+        this.accounts = accounts;
         this.advisor = advisor;
     }
 
     @Transactional
-    public CreatedSessionResponse create(CreateSessionRequest request) {
+    public CreatedSessionResponse create(CreateSessionRequest request, String userToken) {
+        User owner = userToken == null || userToken.isBlank() ? null : accounts.requireUser(userToken);
         LocalDateTime now = now();
         String masterToken = newToken();
         String joinToken = newToken();
@@ -92,7 +103,18 @@ public class SessionService {
         session.setJoinTokenExpiresAt(now.plusHours(kit.settings().getJoinTokenTtlHours()));
         session.setMasterTokenHash(sha256(masterToken));
         session.setCreatedAt(now);
+        session.setOwner(owner);
+        session.setMaxParticipants(request.maxParticipants());
         sessions.save(session);
+        if (owner != null) {
+            SessionMember member = new SessionMember();
+            member.setId(newId());
+            member.setSession(session);
+            member.setUser(owner);
+            member.setRole(SessionMember.OWNER);
+            member.setCreatedAt(now);
+            members.save(member);
+        }
         log(session, "session.created", "Session " + session.getName() + " created");
         kit.publish(session.getId(), "session");
         String lanIp = lanIp();
@@ -113,6 +135,12 @@ public class SessionService {
     @Transactional
     public SessionResponse start(String sessionId, String masterToken) {
         Session session = requireMaster(sessionId, masterToken);
+        if (Session.COMPLETED.equals(session.getStatus())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "session is completed");
+        }
+        if (Session.PAUSED.equals(session.getStatus())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "session is paused");
+        }
         if (!Session.ACTIVE.equals(session.getStatus())) {
             LocalDateTime now = now();
             session.setStatus(Session.ACTIVE);
@@ -127,8 +155,75 @@ public class SessionService {
     }
 
     @Transactional
+    public SessionResponse pause(String sessionId, String masterToken) {
+        Session session = requireMaster(sessionId, masterToken);
+        if (!Session.ACTIVE.equals(session.getStatus())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "session is not active");
+        }
+        session.setStatus(Session.PAUSED);
+        log(session, "session.paused", "Session paused");
+        kit.publish(session.getId(), "session");
+        return toResponse(session);
+    }
+
+    @Transactional
+    public SessionResponse resume(String sessionId, String masterToken) {
+        Session session = requireMaster(sessionId, masterToken);
+        if (!Session.PAUSED.equals(session.getStatus())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "session is not paused");
+        }
+        session.setStatus(Session.ACTIVE);
+        log(session, "session.resumed", "Session resumed");
+        kit.publish(session.getId(), "session");
+        return toResponse(session);
+    }
+
+    @Transactional
+    public SessionResponse complete(String sessionId, String masterToken) {
+        Session session = requireMaster(sessionId, masterToken);
+        if (!Session.ACTIVE.equals(session.getStatus()) && !Session.PAUSED.equals(session.getStatus())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "session cannot be completed");
+        }
+        session.setStatus(Session.COMPLETED);
+        log(session, "session.completed", "Session completed");
+        kit.publish(session.getId(), "session");
+        return toResponse(session);
+    }
+
+    @Transactional(readOnly = true)
+    public List<Wire.MemberSessionView> listForUser(String userToken) {
+        User user = accounts.requireUser(userToken);
+        List<Wire.MemberSessionView> views = new ArrayList<>();
+        for (SessionMember member : members.findByUser_IdOrderByCreatedAtAsc(user.getId())) {
+            if (member.getRemovedAt() != null) {
+                continue;
+            }
+            SessionResponse response = toResponse(member.getSession());
+            views.add(new Wire.MemberSessionView(
+                    response.id(),
+                    response.name(),
+                    response.description(),
+                    response.status(),
+                    member.getRole(),
+                    response.connectedWorkers() + response.offlineWorkers(),
+                    response.connectedWorkers(),
+                    response.offlineWorkers(),
+                    response.jobCount(),
+                    count(response, Task.PENDING) + count(response, Task.REQUEUED),
+                    count(response, Task.RUNNING) + count(response, Task.ASSIGNED),
+                    count(response, Task.COMPLETED),
+                    count(response, Task.FAILED)
+            ));
+        }
+        return views;
+    }
+
+    @Transactional
     public SessionResponse stop(String sessionId, String masterToken) {
         Session session = requireMaster(sessionId, masterToken);
+        if (Session.COMPLETED.equals(session.getStatus())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "session is completed");
+        }
         if (!Session.STOPPED.equals(session.getStatus())) {
             session.setStatus(Session.STOPPED);
             session.setStoppedAt(now());
@@ -143,6 +238,9 @@ public class SessionService {
         Session session = requireMaster(sessionId, masterToken);
         if (Session.STOPPED.equals(session.getStatus())) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "session is stopped");
+        }
+        if (Session.COMPLETED.equals(session.getStatus())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "session is completed");
         }
         String joinToken = newToken();
         session.setJoinTokenHash(sha256(joinToken));
@@ -210,6 +308,11 @@ public class SessionService {
                 row.getBenchmarkIters(),
                 row.getMaxInflight()
         );
+    }
+
+    private static int count(SessionResponse response, String status) {
+        Integer value = response.taskCounts().get(status);
+        return value == null ? 0 : value;
     }
 
     private static String requireId(String sessionId) {

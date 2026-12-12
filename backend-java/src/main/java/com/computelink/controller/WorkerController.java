@@ -35,8 +35,29 @@ public class WorkerController {
     }
 
     @PostMapping("/api/sessions/{sessionId}/join")
-    public Wire.JoinResult join(@PathVariable String sessionId, @Valid @RequestBody Wire.JoinRequest request) {
-        return workers.join(sessionId, request);
+    public Wire.JoinResult join(
+            @PathVariable String sessionId,
+            @RequestHeader(value = "X-User-Token", required = false) String userToken,
+            @Valid @RequestBody Wire.JoinRequest request
+    ) {
+        return workers.join(sessionId, request, userToken);
+    }
+
+    @GetMapping("/api/sessions/{sessionId}/participants")
+    public List<Wire.ParticipantView> participants(
+            @PathVariable String sessionId,
+            @RequestHeader(value = "X-Master-Token", required = false) String masterToken
+    ) {
+        return workers.participants(sessionId, masterToken);
+    }
+
+    @PostMapping("/api/sessions/{sessionId}/participants/{userId}/remove")
+    public Wire.ParticipantView removeParticipant(
+            @PathVariable String sessionId,
+            @PathVariable String userId,
+            @RequestHeader(value = "X-Master-Token", required = false) String masterToken
+    ) {
+        return workers.removeParticipant(sessionId, masterToken, userId);
     }
 
     @GetMapping("/api/sessions/{sessionId}/workers")

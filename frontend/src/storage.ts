@@ -1,6 +1,14 @@
 import type { ClaimedTask } from "./types";
 
 const MASTER_KEY = "swarm-ai-master";
+const ACCOUNT_KEY = "computelink-account";
+
+export type Account = {
+  id: string;
+  email: string;
+  displayName: string;
+  token: string;
+};
 
 export type MasterCreds = {
   sessionId: string;
@@ -45,6 +53,20 @@ export function saveMaster(creds: MasterCreds): void {
 
 export function clearMaster(): void {
   localStorage.removeItem(MASTER_KEY);
+}
+
+export function loadAccount(): Account | null {
+  const parsed = read<Account>(localStorage, ACCOUNT_KEY);
+  if (!parsed?.id || !parsed.token || !parsed.email) return null;
+  return parsed;
+}
+
+export function saveAccount(account: Account): void {
+  localStorage.setItem(ACCOUNT_KEY, JSON.stringify(account));
+}
+
+export function clearAccount(): void {
+  localStorage.removeItem(ACCOUNT_KEY);
 }
 
 function workerKey(sessionId: string): string {

@@ -15,6 +15,8 @@ public interface WorkerRepository extends JpaRepository<Worker, String> {
 
     long countBySession_Id(String sessionId);
 
+    long countBySession_IdAndLeftAtIsNull(String sessionId);
+
     List<Worker> findByLeftAtIsNull();
 
     @Lock(LockModeType.PESSIMISTIC_WRITE)

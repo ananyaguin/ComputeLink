@@ -2,7 +2,10 @@ package com.computelink.domain;
 
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
+import jakarta.persistence.FetchType;
 import jakarta.persistence.Id;
+import jakarta.persistence.JoinColumn;
+import jakarta.persistence.ManyToOne;
 import jakarta.persistence.Table;
 import java.time.LocalDateTime;
 
@@ -12,6 +15,8 @@ public class Session {
 
     public static final String CREATED = "created";
     public static final String ACTIVE = "active";
+    public static final String PAUSED = "paused";
+    public static final String COMPLETED = "completed";
     public static final String STOPPED = "stopped";
 
     @Id
@@ -44,6 +49,13 @@ public class Session {
 
     @Column(name = "stopped_at")
     private LocalDateTime stoppedAt;
+
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "owner_user_id")
+    private User owner;
+
+    @Column(name = "max_participants")
+    private Integer maxParticipants;
 
     public Session() {
     }
@@ -126,5 +138,21 @@ public class Session {
 
     public void setStoppedAt(LocalDateTime stoppedAt) {
         this.stoppedAt = stoppedAt;
+    }
+
+    public User getOwner() {
+        return owner;
+    }
+
+    public void setOwner(User owner) {
+        this.owner = owner;
+    }
+
+    public Integer getMaxParticipants() {
+        return maxParticipants;
+    }
+
+    public void setMaxParticipants(Integer maxParticipants) {
+        this.maxParticipants = maxParticipants;
     }
 }

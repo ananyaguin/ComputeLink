@@ -10,6 +10,8 @@ import type {
   Job,
   JoinInfo,
   JoinResult,
+  MemberSession,
+  Participant,
   RecoverAck,
   ResultAck,
   Session,
@@ -58,6 +60,7 @@ type Options = {
   method?: string;
   token?: string;
   tokenHeader?: string;
+  userToken?: string;
   body?: unknown;
 };
 
@@ -72,6 +75,7 @@ async function request<T>(path: string, options: Options = {}): Promise<T> {
   const headers = new Headers();
   if (options.body !== undefined) headers.set("Content-Type", "application/json");
   if (options.token && options.tokenHeader) headers.set(options.tokenHeader, options.token);
+  if (options.userToken) headers.set("X-User-Token", options.userToken);
   let response: Response;
   try {
     response = await fetch(`${backendOrigin()}${path}`, {
@@ -129,14 +133,43 @@ export const api = {
   health: () => request<{ ok: boolean }>("/api/health"),
   config: () => request<Config>("/api/config"),
   settings: () => request<Settings>("/api/settings"),
-  createSession: (name: string, description: string) =>
-    request<CreatedSession>("/api/sessions", { method: "POST", body: { name, description } }),
+  register: (email: string, password: string, displayName: string) =>
+    request<{ user: { id: string; email: string; display_name: string }; token: string }>("/api/accounts", {
+      method: "POST",
+      body: { email, password, display_name: displayName },
+    }),
+  login: (email: string, password: string) =>
+    request<{ user: { id: string; email: string; display_name: string }; token: string }>("/api/accounts/login", {
+      method: "POST",
+      body: { email, password },
+    }),
+  logout: async (token: string) => {
+    await fetch(`${backendOrigin()}/api/accounts/logout`, { method: "POST", headers: { "X-User-Token": token } });
+  },
+  mySessions: (token: string) =>
+    request<MemberSession[]>("/api/accounts/sessions", { userToken: token }),
+  createSession: (name: string, description: string, userToken?: string, maxParticipants?: number) =>
+    request<CreatedSession>("/api/sessions", {
+      method: "POST",
+      userToken,
+      body: { name, description, max_participants: maxParticipants ?? null },
+    }),
   session: (sessionId: string, token: string) =>
     request<Session>(`/api/sessions/${sessionId}`, master(token)),
   start: (sessionId: string, token: string) =>
     request<Session>(`/api/sessions/${sessionId}/start`, { method: "POST", ...master(token) }),
+  pauseSession: (sessionId: string, token: string) =>
+    request<Session>(`/api/sessions/${sessionId}/pause`, { method: "POST", ...master(token) }),
+  resumeSession: (sessionId: string, token: string) =>
+    request<Session>(`/api/sessions/${sessionId}/resume`, { method: "POST", ...master(token) }),
+  complete: (sessionId: string, token: string) =>
+    request<Session>(`/api/sessions/${sessionId}/complete`, { method: "POST", ...master(token) }),
   stop: (sessionId: string, token: string) =>
     request<Session>(`/api/sessions/${sessionId}/stop`, { method: "POST", ...master(token) }),
+  participants: (sessionId: string, token: string) =>
+    request<Participant[]>(`/api/sessions/${sessionId}/participants`, master(token)),
+  removeParticipant: (sessionId: string, userId: string, token: string) =>
+    request<Participant>(`/api/sessions/${sessionId}/participants/${userId}/remove`, { method: "POST", ...master(token) }),
   rotateJoin: (sessionId: string, token: string) =>
     request<{ join_url: string; lan_ip: string; join_token_expires_at: string }>(
       `/api/sessions/${sessionId}/join-token`,
@@ -171,8 +204,8 @@ export const api = {
       token,
       tokenHeader: "X-Join-Token",
     }),
-  join: (sessionId: string, body: Record<string, unknown>) =>
-    request<JoinResult>(`/api/sessions/${sessionId}/join`, { method: "POST", body }),
+  join: (sessionId: string, body: Record<string, unknown>, userToken?: string) =>
+    request<JoinResult>(`/api/sessions/${sessionId}/join`, { method: "POST", body, userToken }),
   heartbeat: (workerId: string, token: string) =>
     request<Heartbeat>(`/api/workers/${workerId}/heartbeat`, {
       method: "POST",

@@ -183,7 +183,11 @@ public class TaskService {
             }
         }
         int held = tasks.lockLive(worker.getId()).size();
-        if (held >= Math.max(1, prefs.getMaxInflight())) {
+        int cap = Math.max(1, prefs.getMaxInflight());
+        if (worker.getContributionLimit() != null) {
+            cap = Math.min(cap, Math.max(1, worker.getContributionLimit()));
+        }
+        if (held >= cap) {
             kit.publish(session.getId(), "workers");
             return new Wire.ClaimView(null);
         }

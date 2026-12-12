@@ -1,10 +1,13 @@
 package com.computelink.service;
 
 import com.computelink.domain.Session;
+import com.computelink.domain.SessionMember;
 import com.computelink.domain.Settings;
+import com.computelink.domain.User;
 import com.computelink.domain.Worker;
 import com.computelink.domain.WorkerTelemetry;
 import com.computelink.dto.Wire;
+import com.computelink.repository.SessionMemberRepository;
 import com.computelink.repository.WorkerRepository;
 import java.time.LocalDateTime;
 import java.util.List;
@@ -34,11 +37,21 @@ public class WorkerService {
 
     private final CoordinatorKit kit;
     private final WorkerRepository workers;
+    private final SessionMemberRepository members;
+    private final AccountService accounts;
     private final TaskService tasks;
 
-    public WorkerService(CoordinatorKit kit, WorkerRepository workers, TaskService tasks) {
+    public WorkerService(
+            CoordinatorKit kit,
+            WorkerRepository workers,
+            SessionMemberRepository members,
+            AccountService accounts,
+            TaskService tasks
+    ) {
         this.kit = kit;
         this.workers = workers;
+        this.members = members;
+        this.accounts = accounts;
         this.tasks = tasks;
     }
 
@@ -75,15 +88,36 @@ public class WorkerService {
         if (Session.STOPPED.equals(session.getStatus())) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "This session has stopped and is not accepting contributors.");
         }
+        if (Session.COMPLETED.equals(session.getStatus())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "This session is completed and is not accepting contributors.");
+        }
         return joinInfo(session.getId(), token);
     }
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
-    public Wire.JoinResult join(String sessionId, Wire.JoinRequest request) {
+    public Wire.JoinResult join(String sessionId, Wire.JoinRequest request, String userToken) {
         Session session = kit.requireSession(sessionId);
         rejectJoin(session, request.token());
         if (workers.countBySession_Id(session.getId()) >= CoordinatorKit.MAX_WORKERS) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "session worker limit reached");
+        }
+        User user = userToken == null || userToken.isBlank() ? null : accounts.requireUser(userToken);
+        if (user != null && !Boolean.TRUE.equals(request.consent())) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Participation consent is required.");
+        }
+        SessionMember member = user == null ? null : members.findBySession_IdAndUser_Id(session.getId(), user.getId()).orElse(null);
+        if (member != null && member.getRemovedAt() != null) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "You were removed from this session.");
+        }
+        if (member != null && member.getWorkerId() != null) {
+            Worker previous = workers.findById(member.getWorkerId()).orElse(null);
+            if (previous != null && previous.getLeftAt() == null) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT, "You are already a participant in this session.");
+            }
+        }
+        long activeWorkers = workers.countBySession_IdAndLeftAtIsNull(session.getId());
+        if (session.getMaxParticipants() != null && activeWorkers >= session.getMaxParticipants()) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "session participant limit reached");
         }
         checkDevice(request.deviceType());
         LocalDateTime now = kit.now();
@@ -105,7 +139,21 @@ public class WorkerService {
         worker.setDeviceType(request.deviceType() == null || request.deviceType().isBlank() ? "unknown" : request.deviceType());
         worker.setHardwareConcurrency(request.hardwareConcurrency());
         worker.setDeviceMemoryGb(request.deviceMemoryGb());
+        worker.setContributionLimit(request.contributionLimit());
         workers.save(worker);
+        if (user != null) {
+            if (member == null) {
+                member = new SessionMember();
+                member.setId(kit.newId());
+                member.setSession(session);
+                member.setUser(user);
+                member.setRole(SessionMember.CONTRIBUTOR);
+                member.setCreatedAt(now);
+            }
+            member.setWorkerId(worker.getId());
+            member.setConsentedAt(now);
+            members.save(member);
+        }
         telemetry(worker, "join", now);
         kit.log(session, "worker.joined", worker.getDisplayName() + " joined" + capabilityPhrase(worker));
         kit.publish(session.getId(), "workers");
@@ -148,7 +196,7 @@ public class WorkerService {
                 prefs.getHeartbeatIntervalS(),
                 worker.getSession().getStatus(),
                 kit.iso(now),
-                prefs.getMaxInflight(),
+                cap(prefs, worker),
                 (int) tasks.completedAttempts(worker.getId())
         );
     }
@@ -239,6 +287,66 @@ public class WorkerService {
         );
     }
 
+    @Transactional(readOnly = true)
+    public List<Wire.ParticipantView> participants(String sessionId, String masterToken) {
+        kit.requireMaster(sessionId, masterToken);
+        return members.findBySession_IdOrderByCreatedAtAsc(sessionId).stream()
+                .map(member -> new Wire.ParticipantView(
+                        member.getUser().getId(),
+                        member.getUser().getEmail(),
+                        member.getUser().getDisplayName(),
+                        member.getRole(),
+                        member.getWorkerId(),
+                        kit.iso(member.getConsentedAt()),
+                        kit.iso(member.getRemovedAt())
+                ))
+                .toList();
+    }
+
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public Wire.ParticipantView removeParticipant(String sessionId, String masterToken, String userId) {
+        kit.requireMaster(sessionId, masterToken);
+        SessionMember member = members.findBySession_IdAndUser_Id(sessionId, userId).orElse(null);
+        if (member == null) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "participant not found");
+        }
+        if (SessionMember.OWNER.equals(member.getRole())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "the session owner cannot be removed");
+        }
+        if (member.getRemovedAt() == null) {
+            LocalDateTime now = kit.now();
+            member.setRemovedAt(now);
+            if (member.getWorkerId() != null) {
+                Worker worker = workers.lockById(member.getWorkerId()).orElse(null);
+                if (worker != null && worker.getLeftAt() == null) {
+                    worker.setLeftAt(now);
+                    worker.setConnected(false);
+                    worker.setPaused(true);
+                    tasks.releaseWorker(worker, now, "removed by owner");
+                }
+            }
+            kit.log(member.getSession(), "participant.removed", member.getUser().getDisplayName() + " was removed");
+            kit.publish(sessionId, "all");
+        }
+        return new Wire.ParticipantView(
+                member.getUser().getId(),
+                member.getUser().getEmail(),
+                member.getUser().getDisplayName(),
+                member.getRole(),
+                member.getWorkerId(),
+                kit.iso(member.getConsentedAt()),
+                kit.iso(member.getRemovedAt())
+        );
+    }
+
+    private static int cap(Settings prefs, Worker worker) {
+        int limit = Math.max(1, prefs.getMaxInflight());
+        if (worker.getContributionLimit() != null) {
+            limit = Math.min(limit, Math.max(1, worker.getContributionLimit()));
+        }
+        return limit;
+    }
+
     public static String statusOf(Worker worker) {
         if (worker.getLeftAt() != null) {
             return "left";
@@ -282,6 +390,9 @@ public class WorkerService {
         }
         if (Session.STOPPED.equals(session.getStatus())) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "This session has stopped and is not accepting contributors.");
+        }
+        if (Session.COMPLETED.equals(session.getStatus())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "This session is completed and is not accepting contributors.");
         }
     }
 

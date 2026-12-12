@@ -1,5 +1,9 @@
 package com.computelink.websocket;
 
+import com.computelink.domain.SessionMember;
+import com.computelink.domain.User;
+import com.computelink.repository.SessionMemberRepository;
+import com.computelink.service.AccountService;
 import com.computelink.service.CoordinatorKit;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -18,11 +22,21 @@ public class CoordinatorSocketHandler extends TextWebSocketHandler {
     static final CloseStatus UNAUTHORIZED = new CloseStatus(4401, "unauthorized");
 
     private final CoordinatorKit kit;
+    private final AccountService accounts;
+    private final SessionMemberRepository members;
     private final SessionHub hub;
     private final ObjectMapper json;
 
-    public CoordinatorSocketHandler(CoordinatorKit kit, SessionHub hub, ObjectMapper json) {
+    public CoordinatorSocketHandler(
+            CoordinatorKit kit,
+            AccountService accounts,
+            SessionMemberRepository members,
+            SessionHub hub,
+            ObjectMapper json
+    ) {
         this.kit = kit;
+        this.accounts = accounts;
+        this.members = members;
         this.hub = hub;
         this.json = json;
     }
@@ -93,6 +107,12 @@ public class CoordinatorSocketHandler extends TextWebSocketHandler {
                 }
                 session.getAttributes().put("workerId", worker.getId());
                 hub.trackWorker(worker.getId(), session);
+            } else if ("user".equals(role)) {
+                User user = accounts.requireUser(text(body, "user_token"));
+                SessionMember member = members.findBySession_IdAndUser_Id(sessionId, user.getId()).orElse(null);
+                if (member == null || member.getRemovedAt() != null) {
+                    throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "not a session member");
+                }
             } else {
                 hub.close(session, UNAUTHORIZED);
                 return;

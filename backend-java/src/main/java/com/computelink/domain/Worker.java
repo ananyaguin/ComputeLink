@@ -66,6 +66,9 @@ public class Worker {
     @Column(name = "last_task_ms")
     private Double lastTaskMs;
 
+    @Column(name = "contribution_limit")
+    private Integer contributionLimit;
+
     public Worker() {
     }
 
@@ -203,5 +206,13 @@ public class Worker {
 
     public void setLastTaskMs(Double lastTaskMs) {
         this.lastTaskMs = lastTaskMs;
+    }
+
+    public Integer getContributionLimit() {
+        return contributionLimit;
+    }
+
+    public void setContributionLimit(Integer contributionLimit) {
+        this.contributionLimit = contributionLimit;
     }
 }

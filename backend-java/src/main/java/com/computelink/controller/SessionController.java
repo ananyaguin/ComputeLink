@@ -33,8 +33,11 @@ public class SessionController {
 
     @PostMapping
     @ResponseStatus(HttpStatus.CREATED)
-    public CreatedSessionResponse create(@Valid @RequestBody CreateSessionRequest request) {
-        return sessions.create(request);
+    public CreatedSessionResponse create(
+            @Valid @RequestBody CreateSessionRequest request,
+            @RequestHeader(value = "X-User-Token", required = false) String userToken
+    ) {
+        return sessions.create(request, userToken);
     }
 
     @GetMapping("/{sessionId}")
@@ -51,6 +54,30 @@ public class SessionController {
             @RequestHeader(value = "X-Master-Token", required = false) String masterToken
     ) {
         return sessions.start(sessionId, masterToken);
+    }
+
+    @PostMapping("/{sessionId}/pause")
+    public SessionResponse pause(
+            @PathVariable String sessionId,
+            @RequestHeader(value = "X-Master-Token", required = false) String masterToken
+    ) {
+        return sessions.pause(sessionId, masterToken);
+    }
+
+    @PostMapping("/{sessionId}/resume")
+    public SessionResponse resume(
+            @PathVariable String sessionId,
+            @RequestHeader(value = "X-Master-Token", required = false) String masterToken
+    ) {
+        return sessions.resume(sessionId, masterToken);
+    }
+
+    @PostMapping("/{sessionId}/complete")
+    public SessionResponse complete(
+            @PathVariable String sessionId,
+            @RequestHeader(value = "X-Master-Token", required = false) String masterToken
+    ) {
+        return sessions.complete(sessionId, masterToken);
     }
 
     @PostMapping("/{sessionId}/stop")

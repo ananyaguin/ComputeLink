@@ -1,9 +1,10 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { QRCodeSVG } from "qrcode.react";
 import { api } from "../api";
 import { ago, shortId, until } from "../format";
 import { shareJoinUrl } from "../origin";
 import { saveMaster } from "../storage";
+import type { Participant } from "../types";
 import { Button, Card, Empty, Metric, Pill } from "../ui";
 import type { PanelProps } from "./props";
 
@@ -11,6 +12,7 @@ export function Overview({ data, now, masterToken, joinUrl, reload, setJoinUrl, 
   const [pending, setPending] = useState("");
   const [copied, setCopied] = useState(false);
   const [help, setHelp] = useState(false);
+  const [people, setPeople] = useState<Participant[]>([]);
   const { session, events, config, jobs, workers, tasks } = data;
   const shared = shareJoinUrl(joinUrl, config.lan_ip);
   const activeJobs = jobs.filter((job) => job.status === "queued" || job.status === "running").length;
@@ -22,6 +24,20 @@ export function Overview({ data, now, masterToken, joinUrl, reload, setJoinUrl, 
   const totalTasks = Object.values(session.task_counts).reduce((sum, count) => sum + count, 0);
   const reassigned = tasks.filter((task) => task.attempt_number > 1).length;
   const liveWorkers = workers.filter((worker) => worker.status === "online" || worker.status === "paused");
+
+  useEffect(() => {
+    let live = true;
+    void api.participants(session.id, masterToken)
+      .then((rows) => {
+        if (live) setPeople(rows);
+      })
+      .catch(() => {
+        if (live) setPeople([]);
+      });
+    return () => {
+      live = false;
+    };
+  }, [session.id, masterToken, workers.length, session.status]);
 
   async function run(name: string, action: () => Promise<void>) {
     setPending(name);
@@ -66,14 +82,35 @@ export function Overview({ data, now, masterToken, joinUrl, reload, setJoinUrl, 
         </div>
         <div className="flex gap-2">
           <Button
-            disabled={pending !== "" || session.status === "active"}
+            disabled={pending !== "" || session.status === "active" || session.status === "paused" || session.status === "completed"}
             onClick={() => void run("start", () => api.start(session.id, masterToken).then(() => undefined))}
           >
             Start
           </Button>
           <Button
             tone="ghost"
-            disabled={pending !== "" || session.status === "stopped"}
+            disabled={pending !== "" || session.status !== "active"}
+            onClick={() => void run("pause", () => api.pauseSession(session.id, masterToken).then(() => undefined))}
+          >
+            Pause
+          </Button>
+          <Button
+            tone="ghost"
+            disabled={pending !== "" || session.status !== "paused"}
+            onClick={() => void run("resume", () => api.resumeSession(session.id, masterToken).then(() => undefined))}
+          >
+            Resume
+          </Button>
+          <Button
+            tone="ghost"
+            disabled={pending !== "" || (session.status !== "active" && session.status !== "paused")}
+            onClick={() => void run("complete", () => api.complete(session.id, masterToken).then(() => undefined))}
+          >
+            Complete
+          </Button>
+          <Button
+            tone="ghost"
+            disabled={pending !== "" || session.status === "stopped" || session.status === "completed"}
             onClick={() => void run("stop", () => api.stop(session.id, masterToken).then(() => undefined))}
           >
             Stop
@@ -141,6 +178,32 @@ export function Overview({ data, now, masterToken, joinUrl, reload, setJoinUrl, 
           )}
         </Card>
       </div>
+
+      <Card title="Participants">
+        {people.length === 0 ? (
+          <p className="text-sm text-muted">Accounts that join with consent appear here. Anonymous workers stay in the fleet list.</p>
+        ) : (
+          <ul className="space-y-2">
+            {people.map((person) => (
+              <li key={person.user_id} className="flex items-center justify-between gap-3 text-sm">
+                <span>
+                  {person.display_name} · {person.role.toLowerCase()}
+                  {person.removed_at ? " · removed" : ""}
+                </span>
+                {person.role === "CONTRIBUTOR" && !person.removed_at ? (
+                  <Button
+                    tone="ghost"
+                    disabled={pending !== ""}
+                    onClick={() => void run("remove", () => api.removeParticipant(session.id, person.user_id, masterToken).then(() => undefined))}
+                  >
+                    Remove
+                  </Button>
+                ) : null}
+              </li>
+            ))}
+          </ul>
+        )}
+      </Card>
 
       <Card title="Invite Computing Nodes">
         {shared ? (

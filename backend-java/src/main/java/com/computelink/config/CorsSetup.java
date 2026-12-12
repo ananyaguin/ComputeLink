@@ -21,6 +21,13 @@ public class CorsSetup implements WebMvcConfigurer {
         registry.addMapping("/api/**")
                 .allowedOriginPatterns(ORIGIN_PATTERNS)
                 .allowedMethods("GET", "POST", "PUT")
-                .allowedHeaders("Content-Type", "X-Master-Token", "X-Worker-Token", "X-Worker-Id", "X-Join-Token");
+                .allowedHeaders(
+                        "Content-Type",
+                        "X-Master-Token",
+                        "X-Worker-Token",
+                        "X-Worker-Id",
+                        "X-Join-Token",
+                        "X-User-Token"
+                );
     }
 }
