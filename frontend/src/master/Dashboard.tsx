@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ApiError, api, loadDashboard } from "../api";
 import { openSocket, type SocketState } from "../socket";
-import { clearMaster, loadAccount, loadMaster, saveMaster, type MasterCreds } from "../storage";
+import { clearAccount, clearMaster, loadAccount, loadMaster, saveMaster, type MasterCreds } from "../storage";
 import { Button, Field, Icon, Mark, Pill, Skeleton, inputClass, type IconName } from "../ui";
 import { Analytics } from "./Analytics";
 import { Fleet } from "./Fleet";
@@ -26,6 +26,79 @@ const TABS = [
 ] as const;
 
 type TabId = (typeof TABS)[number][0];
+
+function ProfileMenu({ onLeave }: { onLeave: () => void }) {
+  const account = loadAccount();
+  const [open, setOpen] = useState(false);
+  const root = useRef<HTMLDivElement>(null);
+  const letter = (account?.displayName || account?.email || "M").trim().slice(0, 1).toUpperCase() || "M";
+
+  useEffect(() => {
+    if (!open) return;
+    const onPointer = (event: PointerEvent) => {
+      if (!root.current?.contains(event.target as Node)) setOpen(false);
+    };
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setOpen(false);
+    };
+    document.addEventListener("pointerdown", onPointer);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("pointerdown", onPointer);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [open]);
+
+  function leave() {
+    setOpen(false);
+    if (!account) {
+      onLeave();
+      return;
+    }
+    void api.logout(account.token).finally(() => {
+      clearAccount();
+      onLeave();
+    });
+  }
+
+  return (
+    <div className="relative shrink-0" ref={root}>
+      <button
+        type="button"
+        className="flex h-8 w-8 items-center justify-center rounded-full bg-accent text-xs font-semibold text-ink"
+        aria-haspopup="menu"
+        aria-expanded={open}
+        aria-label={account ? `Account menu for ${account.displayName}` : "Account menu"}
+        onClick={() => setOpen((value) => !value)}
+      >
+        {letter}
+      </button>
+      {open ? (
+        <div
+          role="menu"
+          aria-label="Account"
+          className="absolute right-0 z-40 mt-2 w-64 max-w-[calc(100vw-2rem)] rounded-xl border border-line bg-card p-3 text-sm shadow-lg"
+        >
+          {account ? (
+            <div className="px-2 pb-2">
+              <p className="font-medium">{account.displayName}</p>
+              <p className="truncate text-xs text-muted">{account.email}</p>
+            </div>
+          ) : (
+            <p className="px-2 pb-2 text-muted">No account is signed in. This browser only holds the session token.</p>
+          )}
+          <a role="menuitem" className="block rounded-lg px-2 py-2 hover:bg-elevated" href="/account">
+            Account
+          </a>
+          <button type="button" role="menuitem" className="mt-1 w-full rounded-lg px-2 py-2 text-left hover:bg-elevated" onClick={leave}>
+            Log out
+          </button>
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
 
 function isTab(value: string): value is TabId {
   return TABS.some(([id]) => id === value);
@@ -267,36 +340,31 @@ export function Dashboard() {
       </aside>
       <main className="min-w-0 px-4 py-4 md:px-6">
         <header className="mb-5 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-          <div className="flex items-center justify-between gap-3">
-            <div>
-              <h1 className="text-lg font-semibold">{tabTitle(tab)}</h1>
-              <p className="text-xs text-muted">{data ? data.session.name : "Loading session"}</p>
-            </div>
-            <span className="flex h-8 w-8 items-center justify-center rounded-full bg-accent text-xs font-semibold text-ink sm:hidden" title="Master">
-              M
-            </span>
+          <div>
+            <h1 className="text-lg font-semibold">{tabTitle(tab)}</h1>
+            <p className="text-xs text-muted">{data ? data.session.name : "Loading session"}</p>
           </div>
-          <div className="flex items-center gap-2 overflow-x-auto text-xs">
-            {data ? <Pill value={data.session.status} /> : null}
-            <span className="rounded-full border border-line bg-card px-2.5 py-1 text-muted">
-              {data ? data.session.connected_workers : "—"} connected
-            </span>
-            <span className="inline-flex items-center gap-1.5 rounded-full border border-line bg-card px-2.5 py-1 text-muted">
-              <span
-                className={`h-1.5 w-1.5 rounded-full ${socketState === "open" ? "live-dot bg-cyan" : socketState === "connecting" ? "bg-warn" : "bg-bad"}`}
-              />
-              {socketCopy(socketState)}
-            </span>
-            <button
-              type="button"
-              className="rounded-full border border-line bg-card px-2.5 py-1 text-muted hover:text-text"
-              onClick={() => select("overview")}
-            >
-              {data ? data.events.length : 0} {data?.events.length === 1 ? "event" : "events"}
-            </button>
-            <span className="hidden h-8 w-8 items-center justify-center rounded-full bg-accent text-xs font-semibold text-ink sm:flex" title="Master">
-              M
-            </span>
+          <div className="flex items-center gap-2">
+            <div className="flex min-w-0 items-center gap-2 overflow-x-auto text-xs">
+              {data ? <Pill value={data.session.status} /> : null}
+              <span className="rounded-full border border-line bg-card px-2.5 py-1 text-muted">
+                {data ? data.session.connected_workers : "—"} connected
+              </span>
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-line bg-card px-2.5 py-1 text-muted">
+                <span
+                  className={`h-1.5 w-1.5 rounded-full ${socketState === "open" ? "live-dot bg-cyan" : socketState === "connecting" ? "bg-warn" : "bg-bad"}`}
+                />
+                {socketCopy(socketState)}
+              </span>
+              <button
+                type="button"
+                className="rounded-full border border-line bg-card px-2.5 py-1 text-muted hover:text-text"
+                onClick={() => select("overview")}
+              >
+                {data ? data.events.length : 0} {data?.events.length === 1 ? "event" : "events"}
+              </button>
+            </div>
+            <ProfileMenu onLeave={forget} />
           </div>
         </header>
         {error ? (

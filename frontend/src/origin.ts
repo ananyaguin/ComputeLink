@@ -21,13 +21,24 @@ export function backendWs(sessionId: string): string {
   return `${proto}//${http.replace(/^https?:\/\//, "")}/ws/${sessionId}`;
 }
 
-/** Join links use the LAN address and the port this page is actually served on. */
+function loopback(host: string): boolean {
+  return host === "localhost" || host === "127.0.0.1" || host === "::1" || host === "[::1]";
+}
+
+/** Prefer the host a phone can open. A LAN page wins over a loopback address from the server. */
+export function shareHost(pageHost: string, lanIp: string): string {
+  if (!loopback(pageHost)) return pageHost;
+  if (lanIp && !loopback(lanIp)) return lanIp;
+  return pageHost || lanIp;
+}
+
+/** Join links use a reachable host and the port this page is actually served on. */
 export function shareJoinUrl(serverUrl: string, lanIp: string): string {
-  if (!serverUrl || !lanIp) return serverUrl;
+  if (!serverUrl) return serverUrl;
   try {
     const parsed = new URL(serverUrl);
     parsed.protocol = window.location.protocol;
-    parsed.hostname = lanIp;
+    parsed.hostname = shareHost(window.location.hostname, lanIp);
     parsed.port = window.location.port;
     return parsed.toString();
   } catch {

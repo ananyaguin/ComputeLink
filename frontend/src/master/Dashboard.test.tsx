@@ -25,6 +25,7 @@ vi.mock("../api", async () => {
       })),
       createSession: vi.fn(),
       participants: vi.fn(async () => []),
+      logout: vi.fn(async () => undefined),
     },
     loadDashboard: vi.fn(),
   };
@@ -193,6 +194,24 @@ describe("Dashboard session restore", () => {
       expect.any(Function),
       expect.any(Function),
     );
+  });
+
+  it("opens the account menu and logs out of this browser", async () => {
+    saveMaster(session.id, "java-master-token");
+    localStorage.setItem(
+      "computelink-account",
+      JSON.stringify({ id: "user", email: "owner@example.com", displayName: "Ada", token: "user-token" }),
+    );
+    vi.mocked(loadDashboard).mockResolvedValue(dashboard);
+    render(<Dashboard />);
+    expect(await screen.findByRole("heading", { name: "Kept session" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Account menu for Ada" }));
+    expect(screen.getByText("owner@example.com")).toBeTruthy();
+    fireEvent.click(screen.getByRole("menuitem", { name: "Log out" }));
+    expect(await screen.findByRole("button", { name: "Create Computing Session" })).toBeTruthy();
+    expect(api.logout).toHaveBeenCalledWith("user-token");
+    expect(localStorage.getItem("computelink-account")).toBeNull();
+    expect(localStorage.getItem(MASTER_KEY)).toBeNull();
   });
 
   it("keeps a valid session when a later load fails for another reason", async () => {

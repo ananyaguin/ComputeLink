@@ -12,6 +12,7 @@ import type { PanelProps } from "./props";
 export function Overview({ data, now, masterToken, joinUrl, reload, setJoinUrl, reportError }: PanelProps) {
   const [pending, setPending] = useState("");
   const [copied, setCopied] = useState(false);
+  const [copyError, setCopyError] = useState("");
   const [help, setHelp] = useState(false);
   const [people, setPeople] = useState<Participant[]>([]);
   const { session, events, config, jobs, workers, tasks } = data;
@@ -53,12 +54,21 @@ export function Overview({ data, now, masterToken, joinUrl, reload, setJoinUrl, 
   }
 
   async function copyLink() {
+    setCopyError("");
     try {
       await navigator.clipboard.writeText(shared);
       setCopied(true);
       window.setTimeout(() => setCopied(false), 1500);
     } catch {
-      reportError("Clipboard permission was denied. Select the link and copy it.");
+      const node = document.getElementById("join-link");
+      const selection = window.getSelection();
+      if (node && selection) {
+        const range = document.createRange();
+        range.selectNodeContents(node);
+        selection.removeAllRanges();
+        selection.addRange(range);
+      }
+      setCopyError("Clipboard permission was denied. The link is selected so you can copy it.");
     }
   }
 
@@ -220,7 +230,9 @@ export function Overview({ data, now, masterToken, joinUrl, reload, setJoinUrl, 
               <QRCodeSVG value={shared} size={148} bgColor="#ffffff" fgColor="#0B1220" level="M" />
             </div>
             <div className="min-w-0">
-              <p className="break-all font-mono text-xs text-muted">{shared}</p>
+              <a id="join-link" className="break-all font-mono text-xs text-accent underline-offset-2 hover:underline" href={shared}>
+                {shared}
+              </a>
               <div className="mt-3 flex flex-wrap gap-2">
                 <Button onClick={() => void copyLink()}>{copied ? "Copied" : "Copy Link"}</Button>
                 <Button tone="ghost" disabled={pending !== ""} onClick={() => void rotate()}>
@@ -230,6 +242,11 @@ export function Overview({ data, now, masterToken, joinUrl, reload, setJoinUrl, 
                   Network help
                 </Button>
               </div>
+              {copyError ? (
+                <p role="alert" className="mt-3 text-sm text-bad">
+                  {copyError}
+                </p>
+              ) : null}
               <p className="mt-3 text-xs text-muted">Expires {until(session.join_token_expires_at, now)}.</p>
               <p className="mt-1 text-sm">
                 {session.connected_workers === 0
