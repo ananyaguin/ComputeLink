@@ -344,7 +344,7 @@ class CoordinatorFlowTest {
                 .andExpect(status().isOk())
                 .andReturn();
         String joinUrl = JsonPath.read(rotated.getResponse().getContentAsString(), "$.join_url");
-        String fresh = URLDecoder.decode(joinUrl.substring(joinUrl.indexOf("token=") + 6), StandardCharsets.UTF_8);
+        String fresh = URLDecoder.decode(joinUrl.substring(joinUrl.lastIndexOf('/') + 1), StandardCharsets.UTF_8);
         String[] worker = join(created[0], fresh, "Ada");
         mockMvc.perform(post("/api/workers/" + worker[0] + "/capabilities")
                         .header("X-Worker-Token", worker[1])
@@ -363,7 +363,7 @@ class CoordinatorFlowTest {
                 .andReturn();
         String body = created.getResponse().getContentAsString();
         String joinUrl = JsonPath.read(body, "$.join_url");
-        String token = URLDecoder.decode(joinUrl.substring(joinUrl.indexOf("token=") + 6), StandardCharsets.UTF_8);
+        String token = URLDecoder.decode(joinUrl.substring(joinUrl.lastIndexOf('/') + 1), StandardCharsets.UTF_8);
         return new String[] {JsonPath.read(body, "$.session.id"), JsonPath.read(body, "$.master_token"), token};
     }
 

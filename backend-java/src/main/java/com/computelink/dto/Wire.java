@@ -81,6 +81,7 @@ public final class Wire {
     public record JoinInfo(
             String sessionId,
             String name,
+            String description,
             String status,
             String workDescription,
             String consent,

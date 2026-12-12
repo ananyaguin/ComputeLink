@@ -11,7 +11,6 @@ import com.computelink.repository.WorkerRepository;
 import com.computelink.websocket.SessionHub;
 import java.net.DatagramSocket;
 import java.net.InetAddress;
-import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
@@ -22,6 +21,7 @@ import java.time.format.DateTimeFormatter;
 import java.time.temporal.ChronoUnit;
 import java.util.Base64;
 import java.util.HexFormat;
+import java.util.Optional;
 import java.util.UUID;
 import java.util.regex.Pattern;
 import org.springframework.beans.factory.annotation.Value;
@@ -207,10 +207,16 @@ public class CoordinatorKit {
         hub.closeWorker(workerId);
     }
 
-    public String joinUrl(String sessionId, String token, String lanIp) {
+    public Optional<Session> findInvitation(String token) {
+        if (token == null || token.length() < 10) {
+            return Optional.empty();
+        }
+        return sessions.findByJoinTokenHash(sha256(token));
+    }
+
+    public String joinUrl(String token, String lanIp) {
         String host = lanIp.contains(":") && !lanIp.startsWith("[") ? "[" + lanIp + "]" : lanIp;
-        return "http://" + host + ":" + frontendPort() + "/join/" + sessionId + "?token="
-                + URLEncoder.encode(token, StandardCharsets.UTF_8);
+        return "http://" + host + ":" + frontendPort() + "/join/" + token;
     }
 
     public String lanIp() {

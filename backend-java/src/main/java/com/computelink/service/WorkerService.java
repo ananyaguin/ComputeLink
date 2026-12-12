@@ -56,12 +56,26 @@ public class WorkerService {
         return new Wire.JoinInfo(
                 session.getId(),
                 session.getName(),
+                session.getDescription(),
                 session.getStatus(),
                 WORK_DESCRIPTION,
                 CONSENT_TEXT,
                 connected,
                 kit.iso(session.getJoinTokenExpiresAt())
         );
+    }
+
+    @Transactional(readOnly = true)
+    public Wire.JoinInfo invitation(String token) {
+        Session session = kit.findInvitation(token).orElseThrow(() ->
+                new ResponseStatusException(HttpStatus.NOT_FOUND, "This invitation does not exist or has been revoked."));
+        if (session.getJoinTokenExpiresAt().isBefore(kit.now())) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "This invitation has expired.");
+        }
+        if (Session.STOPPED.equals(session.getStatus())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "This session has stopped and is not accepting contributors.");
+        }
+        return joinInfo(session.getId(), token);
     }
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
@@ -267,7 +281,7 @@ public class WorkerService {
             throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "invalid or expired join link");
         }
         if (Session.STOPPED.equals(session.getStatus())) {
-            throw new ResponseStatusException(HttpStatus.CONFLICT, "session is stopped");
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "This session has stopped and is not accepting contributors.");
         }
     }
 

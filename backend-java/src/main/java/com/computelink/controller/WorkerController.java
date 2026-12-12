@@ -21,6 +21,11 @@ public class WorkerController {
         this.workers = workers;
     }
 
+    @GetMapping("/api/invitations/{token}")
+    public Wire.JoinInfo invitation(@PathVariable String token) {
+        return workers.invitation(token);
+    }
+
     @GetMapping("/api/sessions/{sessionId}/join-info")
     public Wire.JoinInfo joinInfo(
             @PathVariable String sessionId,

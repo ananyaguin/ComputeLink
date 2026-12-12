@@ -45,7 +45,7 @@ class RuleClaimTest {
         String sessionId = JsonPath.read(body, "$.session.id");
         String master = JsonPath.read(body, "$.master_token");
         String joinUrl = JsonPath.read(body, "$.join_url");
-        String joinToken = URLDecoder.decode(joinUrl.substring(joinUrl.indexOf("token=") + 6), StandardCharsets.UTF_8);
+        String joinToken = URLDecoder.decode(joinUrl.substring(joinUrl.lastIndexOf('/') + 1), StandardCharsets.UTF_8);
         mockMvc.perform(post("/api/sessions/" + sessionId + "/start").header("X-Master-Token", master))
                 .andExpect(status().isOk());
         MvcResult joined = mockMvc.perform(post("/api/sessions/" + sessionId + "/join")

@@ -51,7 +51,7 @@ class ClaimRaceTest {
             sessionId = JsonPath.read(created, "$.session.id");
             String master = JsonPath.read(created, "$.master_token");
             String joinUrl = JsonPath.read(created, "$.join_url");
-            String joinToken = URLDecoder.decode(joinUrl.substring(joinUrl.indexOf("token=") + 6), StandardCharsets.UTF_8);
+            String joinToken = URLDecoder.decode(joinUrl.substring(joinUrl.lastIndexOf('/') + 1), StandardCharsets.UTF_8);
             post("/api/sessions/" + sessionId + "/start", masterHeaders(master), Map.of());
             post("/api/sessions/" + sessionId + "/jobs", masterHeaders(master), Map.of(
                     "name", "one",

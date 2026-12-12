@@ -16,7 +16,6 @@ import com.computelink.repository.TaskRepository;
 import com.computelink.repository.WorkerRepository;
 import java.net.DatagramSocket;
 import java.net.InetAddress;
-import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
@@ -100,7 +99,7 @@ public class SessionService {
         return new CreatedSessionResponse(
                 toResponse(session),
                 masterToken,
-                joinUrl(session.getId(), joinToken, lanIp),
+                kit.joinUrl(joinToken, lanIp),
                 lanIp,
                 iso(session.getJoinTokenExpiresAt())
         );
@@ -151,7 +150,7 @@ public class SessionService {
         log(session, "session.join_rotated", "Join link rotated");
         kit.publish(session.getId(), "session");
         String lanIp = lanIp();
-        return new Wire.JoinLinkView(joinUrl(session.getId(), joinToken, lanIp), lanIp, iso(session.getJoinTokenExpiresAt()));
+        return new Wire.JoinLinkView(kit.joinUrl(joinToken, lanIp), lanIp, iso(session.getJoinTokenExpiresAt()));
     }
 
     @Transactional(readOnly = true)
@@ -328,12 +327,6 @@ public class SessionService {
             return null;
         }
         return value.truncatedTo(ChronoUnit.MILLIS).format(ISO);
-    }
-
-    private String joinUrl(String sessionId, String token, String lanIp) {
-        String host = lanIp.contains(":") && !lanIp.startsWith("[") ? "[" + lanIp + "]" : lanIp;
-        String encoded = URLEncoder.encode(token, StandardCharsets.UTF_8);
-        return "http://" + host + ":" + frontendPort() + "/join/" + sessionId + "?token=" + encoded;
     }
 
     private static int frontendPort() {

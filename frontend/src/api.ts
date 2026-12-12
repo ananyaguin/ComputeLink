@@ -165,6 +165,7 @@ export const api = {
     request<Task>(`/api/tasks/${taskId}/requeue`, { method: "POST", ...master(token) }),
   recover: (sessionId: string, token: string) =>
     request<RecoverAck>(`/api/sessions/${sessionId}/recover`, { method: "POST", ...master(token) }),
+  invitation: (token: string) => request<JoinInfo>(`/api/invitations/${encodeURIComponent(token)}`),
   joinInfo: (sessionId: string, token: string) =>
     request<JoinInfo>(`/api/sessions/${sessionId}/join-info`, {
       token,

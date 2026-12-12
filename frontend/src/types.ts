@@ -157,6 +157,7 @@ export type CreatedSession = {
 export type JoinInfo = {
   session_id: string;
   name: string;
+  description: string;
   status: SessionStatus;
   work_description: string;
   consent: string;

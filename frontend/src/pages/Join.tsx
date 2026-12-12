@@ -18,15 +18,15 @@ import { Button, Field, Mark, Pill, inputClass } from "../ui";
 
 type Participation = "active" | "paused";
 
-export function Join({ sessionId }: { sessionId: string }) {
-  const token = new URLSearchParams(window.location.search).get("token") ?? "";
+export function Join({ sessionId: routeSessionId, token }: { sessionId: string; token: string }) {
+  const [sessionId, setSessionId] = useState(routeSessionId);
   const [info, setInfo] = useState<JoinInfo | null>(null);
   const [infoError, setInfoError] = useState("");
   const [loadingInfo, setLoadingInfo] = useState(true);
   const [name, setName] = useState("");
   const [agreed, setAgreed] = useState(false);
   const [joining, setJoining] = useState(false);
-  const [creds, setCreds] = useState<WorkerCreds | null>(() => loadWorker(sessionId));
+  const [creds, setCreds] = useState<WorkerCreds | null>(() => (routeSessionId ? loadWorker(routeSessionId) : null));
   const [error, setError] = useState("");
   const [activity, setActivity] = useState<string[]>([]);
   const [sessionStatus, setSessionStatus] = useState<SessionStatus>("created");
@@ -55,14 +55,21 @@ export function Join({ sessionId }: { sessionId: string }) {
     }
     if (!token) {
       setLoadingInfo(false);
-      setInfoError("Open the invitation link from the master. A session id alone is not enough.");
+      setInfoError("Open the invitation link from the owner. A session id alone is not enough.");
       return;
     }
     let alive = true;
-    api
-      .joinInfo(sessionId, token)
+    const pending = routeSessionId ? api.joinInfo(routeSessionId, token) : api.invitation(token);
+    pending
       .then((next) => {
         if (!alive) return;
+        setSessionId(next.session_id);
+        const saved = loadWorker(next.session_id);
+        if (saved) {
+          setCreds(saved);
+          setBenchmarkMs(saved.benchmarkMs);
+          return;
+        }
         setInfo(next);
         setSessionStatus(next.status);
       })
@@ -76,7 +83,7 @@ export function Join({ sessionId }: { sessionId: string }) {
     return () => {
       alive = false;
     };
-  }, [sessionId, token, creds]);
+  }, [routeSessionId, token, creds]);
 
   useEffect(() => {
     const currentCreds = credsRef.current;
@@ -406,6 +413,7 @@ export function Join({ sessionId }: { sessionId: string }) {
           >
             <div>
               <h2 className="text-lg font-semibold">{info.name}</h2>
+              {info.description ? <p className="mt-1 text-sm text-muted">{info.description}</p> : null}
               <p className="mt-1 font-mono text-xs text-muted">{shortId(info.session_id)}</p>
               <div className="mt-2">
                 <Pill value={info.status} />

@@ -4,7 +4,10 @@ import com.computelink.domain.Session;
 import com.computelink.repository.EventLogRepository;
 import com.computelink.repository.SessionRepository;
 import com.jayway.jsonpath.JsonPath;
+import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
+import java.time.LocalDateTime;
+import java.time.ZoneOffset;
 import java.security.MessageDigest;
 import java.util.HexFormat;
 import org.junit.jupiter.api.Test;
@@ -20,6 +23,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import static org.hamcrest.Matchers.nullValue;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -67,7 +71,7 @@ class SessionApiTest {
         String id = JsonPath.read(body, "$.session.id");
         String masterToken = JsonPath.read(body, "$.master_token");
         String joinUrl = JsonPath.read(body, "$.join_url");
-        String joinToken = joinUrl.substring(joinUrl.indexOf("token=") + "token=".length());
+        String joinToken = URLDecoder.decode(joinUrl.substring(joinUrl.lastIndexOf('/') + 1), StandardCharsets.UTF_8);
 
         Session stored = sessions.findById(id).orElseThrow();
         assertEquals(Session.CREATED, stored.getStatus());
@@ -77,7 +81,10 @@ class SessionApiTest {
         assertEquals(sha256(masterToken), stored.getMasterTokenHash());
         assertEquals(sha256(joinToken), stored.getJoinTokenHash());
         assertNotEquals(masterToken, stored.getMasterTokenHash());
-        assertTrue(joinUrl.contains("/join/" + id + "?token="));
+        assertTrue(joinUrl.endsWith("/join/" + joinToken));
+        assertFalse(joinUrl.contains("/join/" + id));
+        assertFalse(joinUrl.contains("token="));
+        assertFalse(joinUrl.contains(masterToken));
         assertEquals("session.created", events.findBySession_IdOrderByIdDesc(id, PageRequest.of(0, 1)).get(0).getKind());
 
         mockMvc.perform(get("/api/sessions/" + id).header("X-Master-Token", masterToken))
@@ -159,6 +166,58 @@ class SessionApiTest {
                 .andExpect(status().isCreated())
                 .andExpect(jsonPath("$.session.name").value("ComputeLink session"))
                 .andExpect(jsonPath("$.session.description").value(""));
+    }
+
+    @Test
+    void invitationResolvesWithoutEmbeddingOwnerCredentials() throws Exception {
+        String body = mockMvc.perform(post("/api/sessions")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"name\":\"Invite\",\"description\":\"shared work\"}"))
+                .andExpect(status().isCreated())
+                .andReturn().getResponse().getContentAsString();
+        String id = JsonPath.read(body, "$.session.id");
+        String masterToken = JsonPath.read(body, "$.master_token");
+        String joinUrl = JsonPath.read(body, "$.join_url");
+        String token = URLDecoder.decode(joinUrl.substring(joinUrl.lastIndexOf('/') + 1), StandardCharsets.UTF_8);
+
+        mockMvc.perform(get("/api/invitations/" + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.session_id").value(id))
+                .andExpect(jsonPath("$.name").value("Invite"))
+                .andExpect(jsonPath("$.description").value("shared work"))
+                .andExpect(jsonPath("$.work_description").isNotEmpty())
+                .andExpect(jsonPath("$.consent").isNotEmpty());
+        mockMvc.perform(get("/api/invitations/not-a-real-invitation"))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.detail").value("This invitation does not exist or has been revoked."));
+
+        Session stored = sessions.findById(id).orElseThrow();
+        stored.setJoinTokenExpiresAt(LocalDateTime.now(ZoneOffset.UTC).minusMinutes(1));
+        sessions.saveAndFlush(stored);
+        mockMvc.perform(get("/api/invitations/" + token))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.detail").value("This invitation has expired."));
+
+        stored.setJoinTokenExpiresAt(LocalDateTime.now(ZoneOffset.UTC).plusHours(1));
+        sessions.saveAndFlush(stored);
+        mockMvc.perform(post("/api/sessions/" + id + "/stop").header("X-Master-Token", masterToken))
+                .andExpect(status().isOk());
+        mockMvc.perform(get("/api/invitations/" + token))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.detail").value("This session has stopped and is not accepting contributors."));
+
+        mockMvc.perform(post("/api/sessions/" + id + "/start").header("X-Master-Token", masterToken))
+                .andExpect(status().isOk());
+        String rotated = mockMvc.perform(post("/api/sessions/" + id + "/join-token").header("X-Master-Token", masterToken))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+        String rotatedUrl = JsonPath.read(rotated, "$.join_url");
+        String fresh = URLDecoder.decode(rotatedUrl.substring(rotatedUrl.lastIndexOf('/') + 1), StandardCharsets.UTF_8);
+        mockMvc.perform(get("/api/invitations/" + token))
+                .andExpect(status().isNotFound());
+        mockMvc.perform(get("/api/invitations/" + fresh))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.session_id").value(id));
     }
 
     private static String sha256(String token) throws Exception {
