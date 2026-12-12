@@ -26,6 +26,10 @@ spring:
       hibernate.boot.allow_jdbc_metadata_access: false
     database-platform: org.hibernate.dialect.MySQLDialect
 
+computelink:
+  sweep-enabled: true
+  sweep-ms: 2000
+
 management:
   endpoints:
     web:
@@ -38,4 +42,4 @@ management:
 info:
   app:
     name: ComputeLink
-    description: Java coordinator. Sessions can be created, started, and stopped. It does not assign tasks yet.
+    description: Java coordinator for sessions, workers, jobs, tasks, leases, and recovery.

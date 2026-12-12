@@ -66,7 +66,7 @@ public class Worker {
     @Column(name = "last_task_ms")
     private Double lastTaskMs;
 
-    protected Worker() {
+    public Worker() {
     }
 
     public String getId() {

@@ -63,7 +63,7 @@ public class Task {
     @Column(name = "result_id", length = 32)
     private String resultId;
 
-    protected Task() {
+    public Task() {
     }
 
     public String getId() {

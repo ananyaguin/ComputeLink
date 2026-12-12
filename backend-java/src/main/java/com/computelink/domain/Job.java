@@ -61,7 +61,7 @@ public class Job {
     @Column(name = "completed_at")
     private LocalDateTime completedAt;
 
-    protected Job() {
+    public Job() {
     }
 
     public String getId() {

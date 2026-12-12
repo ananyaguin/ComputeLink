@@ -1,11 +1,15 @@
 package com.computelink.repository;
 
 import com.computelink.domain.Task;
+import jakarta.persistence.LockModeType;
 import java.time.LocalDateTime;
 import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Lock;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
 
 public interface TaskRepository extends JpaRepository<Task, String> {
 
@@ -23,4 +27,41 @@ public interface TaskRepository extends JpaRepository<Task, String> {
     );
 
     List<Task> findByStatusInAndLeaseExpiresAtBefore(Collection<String> statuses, LocalDateTime cutoff);
+
+    @Query(value = """
+            SELECT t.id FROM tasks t
+            INNER JOIN jobs j ON j.id = t.job_id
+            WHERE j.session_id = :sessionId
+              AND t.status IN ('PENDING', 'REQUEUED')
+            ORDER BY t.created_at, t.start_unit
+            LIMIT 1
+            FOR UPDATE
+            """, nativeQuery = true)
+    List<String> lockNextClaimableId(@Param("sessionId") String sessionId);
+
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("select t from Task t where t.id = :id")
+    Optional<Task> lockById(@Param("id") String id);
+
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("""
+            select t from Task t
+            where t.assignedWorker.id = :workerId and t.status in ('ASSIGNED', 'RUNNING')
+            order by t.id
+            """)
+    List<Task> lockLive(@Param("workerId") String workerId);
+
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("""
+            select t from Task t
+            where t.status in ('ASSIGNED', 'RUNNING')
+              and t.leaseExpiresAt is not null
+              and t.leaseExpiresAt < :now
+            order by t.id
+            """)
+    List<Task> lockExpired(@Param("now") LocalDateTime now);
+
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("select t from Task t where t.job.id = :jobId order by t.id")
+    List<Task> lockByJob(@Param("jobId") String jobId);
 }

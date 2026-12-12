@@ -97,8 +97,9 @@ class SessionApiTest {
         assertEquals(Session.ACTIVE, sessions.findById(id).orElseThrow().getStatus());
 
         mockMvc.perform(post("/api/sessions/" + id + "/start").header("X-Master-Token", masterToken))
-                .andExpect(status().isConflict())
-                .andExpect(jsonPath("$.message").value("session is already active"));
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("active"))
+                .andExpect(jsonPath("$.started_at").value(startedAt));
 
         mockMvc.perform(post("/api/sessions/" + id + "/stop").header("X-Master-Token", masterToken))
                 .andExpect(status().isOk())
@@ -107,8 +108,8 @@ class SessionApiTest {
         assertEquals(Session.STOPPED, sessions.findById(id).orElseThrow().getStatus());
 
         mockMvc.perform(post("/api/sessions/" + id + "/stop").header("X-Master-Token", masterToken))
-                .andExpect(status().isConflict())
-                .andExpect(jsonPath("$.message").value("session is already stopped"));
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("stopped"));
 
         mockMvc.perform(post("/api/sessions/" + id + "/start").header("X-Master-Token", masterToken))
                 .andExpect(status().isOk())
@@ -127,8 +128,8 @@ class SessionApiTest {
                 .andExpect(jsonPath("$.message").value("invalid session id"));
 
         mockMvc.perform(get("/api/sessions/0123456789abcdef0123456789abcdef").header("X-Master-Token", "token"))
-                .andExpect(status().isNotFound())
-                .andExpect(jsonPath("$.message").value("session not found"));
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.message").value("invalid master token"));
 
         String body = mockMvc.perform(post("/api/sessions")
                         .contentType(MediaType.APPLICATION_JSON)

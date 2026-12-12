@@ -1,8 +1,8 @@
-# ComputeLink Java coordinator foundation
+# ComputeLink Java coordinator
 
-This module is the Java coordinator foundation. It listens on port **8080**. The Python coordinator on port 8000 and the prediction service on port 8001 are unchanged. This process does not read `backend/data/swarm.db`.
+This module is the Java coordinator. It listens on port **8080** and owns sessions, workers, jobs, tasks, leases, results, and failure recovery in MySQL. The React app still calls the Python coordinator on port 8000. The prediction service on port 8001 is unchanged. This process does not read `backend/data/swarm.db`.
 
-Flyway applies `src/main/resources/db/migration` to `computelink_db` on startup. Hibernate `ddl-auto` stays `none`.
+Flyway applies `src/main/resources/db/migration` to `computelink_db` on startup. `V1` creates the eight coordinator tables. `V2` adds the settings row. Hibernate `ddl-auto` stays `none`. A background sweep requeues expired leases every 2 seconds. Tests turn that sweep off and call recovery explicitly.
 
 | Piece | Version |
 | --- | --- |
@@ -41,7 +41,9 @@ cp .env.example .env
 | `DB_USERNAME` | none | Required. Startup stops when this is blank. |
 | `DB_PASSWORD` | none | Required for a password-protected account. Never commit the real value. |
 
-Hibernate `ddl-auto` is `none`. Flyway creates the coordinator tables. JPA entities map those tables and do not change them. `POST /api/sessions` creates a session in MySQL. A failed MySQL connection stops startup. The process does not switch to SQLite or H2.
+Hibernate `ddl-auto` is `none`. Flyway creates the coordinator tables. JPA entities map those tables and do not change them. A failed MySQL connection stops startup. The process does not switch to SQLite or H2.
+
+Master routes use `X-Master-Token`. Workers use `X-Worker-Token`, and claims also send `X-Worker-Id`. Join routes use the session join token. Tokens are stored as SHA-256 hashes. OpenAPI is served at `/swagger-ui.html` and `/v3/api-docs`. Real-time updates use `ws://host:8080/ws/{sessionId}` and require a first JSON auth message. CORS allows localhost and private LAN origins.
 
 Load the variables into the shell, then start the app:
 
@@ -77,12 +79,13 @@ The environment and configuration-property endpoints are not exposed.
 
 ## Tests
 
-The default suite does not need a running MySQL server. It checks `/api/health`, validation errors, and the startup connection check with stand-ins.
+Persistence and workflow tests run against `computelink_db` when `DB_USERNAME` and `DB_PASSWORD` are set. Without those variables they are skipped, which is not a live database check.
 
 ```bash
 cd backend-java
+set -a
+source .env
+set +a
 export JAVA_HOME=/Library/Java/JavaVirtualMachines/temurin-21.jdk/Contents/Home
 ./mvnw test
 ```
-
-`ComputeLinkApplicationTest` starts the full application against MySQL. It runs only when `DB_USERNAME` is set and `DB_PASSWORD` is present in the environment. Without those variables the test is skipped, which is not a live database check.

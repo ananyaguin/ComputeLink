@@ -50,7 +50,7 @@ public class TaskResult {
     @Column(name = "created_at", nullable = false)
     private LocalDateTime createdAt;
 
-    protected TaskResult() {
+    public TaskResult() {
     }
 
     public String getId() {

@@ -50,7 +50,7 @@ public class WorkerTelemetry {
     @Column(name = "recorded_at", nullable = false)
     private LocalDateTime recordedAt;
 
-    protected WorkerTelemetry() {
+    public WorkerTelemetry() {
     }
 
     public Integer getId() {

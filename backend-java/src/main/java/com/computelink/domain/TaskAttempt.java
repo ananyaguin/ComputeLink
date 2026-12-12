@@ -46,7 +46,7 @@ public class TaskAttempt {
     @Column(name = "finished_at")
     private LocalDateTime finishedAt;
 
-    protected TaskAttempt() {
+    public TaskAttempt() {
     }
 
     public String getId() {

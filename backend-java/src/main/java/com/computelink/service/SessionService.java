@@ -2,11 +2,13 @@ package com.computelink.service;
 
 import com.computelink.domain.EventLog;
 import com.computelink.domain.Session;
+import com.computelink.domain.Settings;
 import com.computelink.domain.Task;
 import com.computelink.domain.Worker;
 import com.computelink.dto.CreateSessionRequest;
 import com.computelink.dto.CreatedSessionResponse;
 import com.computelink.dto.SessionResponse;
+import com.computelink.dto.Wire;
 import com.computelink.repository.EventLogRepository;
 import com.computelink.repository.JobRepository;
 import com.computelink.repository.SessionRepository;
@@ -38,8 +40,6 @@ import org.springframework.web.server.ResponseStatusException;
 @Service
 public class SessionService {
 
-    // ponytail: fixed 12h, the Python settings default. Read the settings row when it exists in MySQL.
-    private static final int JOIN_TOKEN_TTL_HOURS = 12;
     private static final String NAME_FALLBACK = "ComputeLink session";
     private static final Pattern SESSION_ID = Pattern.compile("[0-9a-f]{32}");
     private static final DateTimeFormatter ISO = DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'");
@@ -57,6 +57,7 @@ public class SessionService {
     private final JobRepository jobs;
     private final TaskRepository tasks;
     private final EventLogRepository events;
+    private final CoordinatorKit kit;
     private final SecureRandom random = new SecureRandom();
 
     public SessionService(
@@ -64,13 +65,15 @@ public class SessionService {
             WorkerRepository workers,
             JobRepository jobs,
             TaskRepository tasks,
-            EventLogRepository events
+            EventLogRepository events,
+            CoordinatorKit kit
     ) {
         this.sessions = sessions;
         this.workers = workers;
         this.jobs = jobs;
         this.tasks = tasks;
         this.events = events;
+        this.kit = kit;
     }
 
     @Transactional
@@ -84,11 +87,12 @@ public class SessionService {
         session.setDescription(cleanName(request.description(), "", 160));
         session.setStatus(Session.CREATED);
         session.setJoinTokenHash(sha256(joinToken));
-        session.setJoinTokenExpiresAt(now.plusHours(JOIN_TOKEN_TTL_HOURS));
+        session.setJoinTokenExpiresAt(now.plusHours(kit.settings().getJoinTokenTtlHours()));
         session.setMasterTokenHash(sha256(masterToken));
         session.setCreatedAt(now);
         sessions.save(session);
         log(session, "session.created", "Session " + session.getName() + " created");
+        kit.publish(session.getId(), "session");
         String lanIp = lanIp();
         return new CreatedSessionResponse(
                 toResponse(session),
@@ -107,38 +111,102 @@ public class SessionService {
     @Transactional
     public SessionResponse start(String sessionId, String masterToken) {
         Session session = requireMaster(sessionId, masterToken);
-        if (Session.ACTIVE.equals(session.getStatus())) {
-            throw new ResponseStatusException(HttpStatus.CONFLICT, "session is already active");
+        if (!Session.ACTIVE.equals(session.getStatus())) {
+            LocalDateTime now = now();
+            session.setStatus(Session.ACTIVE);
+            if (session.getStartedAt() == null) {
+                session.setStartedAt(now);
+            }
+            session.setStoppedAt(null);
+            log(session, "session.started", "Session started");
+            kit.publish(session.getId(), "session");
         }
-        LocalDateTime now = now();
-        session.setStatus(Session.ACTIVE);
-        if (session.getStartedAt() == null) {
-            session.setStartedAt(now);
-        }
-        session.setStoppedAt(null);
-        log(session, "session.started", "Session started");
         return toResponse(session);
     }
 
     @Transactional
     public SessionResponse stop(String sessionId, String masterToken) {
         Session session = requireMaster(sessionId, masterToken);
-        if (Session.STOPPED.equals(session.getStatus())) {
-            throw new ResponseStatusException(HttpStatus.CONFLICT, "session is already stopped");
+        if (!Session.STOPPED.equals(session.getStatus())) {
+            session.setStatus(Session.STOPPED);
+            session.setStoppedAt(now());
+            log(session, "session.stopped", "Session stopped");
+            kit.publish(session.getId(), "session");
         }
-        session.setStatus(Session.STOPPED);
-        session.setStoppedAt(now());
-        log(session, "session.stopped", "Session stopped");
         return toResponse(session);
     }
 
+    @Transactional
+    public Wire.JoinLinkView rotate(String sessionId, String masterToken) {
+        Session session = requireMaster(sessionId, masterToken);
+        if (Session.STOPPED.equals(session.getStatus())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "session is stopped");
+        }
+        String joinToken = newToken();
+        session.setJoinTokenHash(sha256(joinToken));
+        session.setJoinTokenExpiresAt(now().plusHours(kit.settings().getJoinTokenTtlHours()));
+        log(session, "session.join_rotated", "Join link rotated");
+        kit.publish(session.getId(), "session");
+        String lanIp = lanIp();
+        return new Wire.JoinLinkView(joinUrl(session.getId(), joinToken, lanIp), lanIp, iso(session.getJoinTokenExpiresAt()));
+    }
+
+    @Transactional(readOnly = true)
+    public Wire.SettingsView settings() {
+        return settingsView(kit.settings());
+    }
+
+    @Transactional
+    public Wire.SettingsView updateSettings(String sessionId, String masterToken, Wire.SettingsRequest request) {
+        Session session = requireMaster(sessionId, masterToken);
+        if (request.heartbeatTimeoutS() < request.heartbeatIntervalS() * 3) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "heartbeat timeout must cover at least 3 intervals");
+        }
+        Settings row = kit.settings();
+        row.setHeartbeatIntervalS(request.heartbeatIntervalS());
+        row.setHeartbeatTimeoutS(request.heartbeatTimeoutS());
+        row.setLeaseS(request.leaseS());
+        row.setJoinTokenTtlHours(request.joinTokenTtlHours());
+        row.setMaxChunk(request.maxChunk());
+        row.setMaxTasksPerJob(request.maxTasksPerJob());
+        row.setBenchmarkIters(request.benchmarkIters());
+        row.setMaxInflight(request.maxInflight());
+        log(session, "settings.updated", "Coordinator settings updated");
+        kit.publish(session.getId(), "session");
+        return settingsView(row);
+    }
+
+    @Transactional(readOnly = true)
+    public Wire.ConfigView config() {
+        return new Wire.ConfigView(
+                lanIp(),
+                frontendPort(),
+                kit.backendPort(),
+                "Share the join URL that uses this LAN address. localhost only opens on the master computer. "
+                        + "Other devices must be on the same Wi-Fi. Set SWARM_LAN_IP if the detected address is not your Wi-Fi interface. "
+                        + "Allow incoming connections for Node if macOS asks."
+        );
+    }
+
     private Session requireMaster(String sessionId, String masterToken) {
-        Session session = sessions.findById(requireId(sessionId))
-                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "session not found"));
-        if (!tokenOk(session.getMasterTokenHash(), masterToken)) {
+        Session session = sessions.findById(requireId(sessionId)).orElse(null);
+        if (session == null || !tokenOk(session.getMasterTokenHash(), masterToken)) {
             throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "invalid master token");
         }
         return session;
+    }
+
+    private static Wire.SettingsView settingsView(Settings row) {
+        return new Wire.SettingsView(
+                row.getHeartbeatIntervalS(),
+                row.getHeartbeatTimeoutS(),
+                row.getLeaseS(),
+                row.getJoinTokenTtlHours(),
+                row.getMaxChunk(),
+                row.getMaxTasksPerJob(),
+                row.getBenchmarkIters(),
+                row.getMaxInflight()
+        );
     }
 
     private static String requireId(String sessionId) {

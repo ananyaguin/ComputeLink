@@ -1,0 +1,711 @@
+package com.computelink.service;
+
+import com.computelink.compute.TileMath;
+import com.computelink.domain.EventLog;
+import com.computelink.domain.Job;
+import com.computelink.domain.Session;
+import com.computelink.domain.Settings;
+import com.computelink.domain.Task;
+import com.computelink.domain.TaskAttempt;
+import com.computelink.domain.TaskResult;
+import com.computelink.domain.Worker;
+import com.computelink.domain.WorkerTelemetry;
+import com.computelink.dto.Wire;
+import com.computelink.repository.EventLogRepository;
+import com.computelink.repository.JobRepository;
+import com.computelink.repository.TaskAttemptRepository;
+import com.computelink.repository.TaskRepository;
+import com.computelink.repository.TaskResultRepository;
+import com.computelink.repository.WorkerRepository;
+import com.computelink.repository.WorkerTelemetryRepository;
+import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import java.time.LocalDateTime;
+import java.util.ArrayList;
+import java.util.Base64;
+import java.util.Comparator;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.http.HttpStatus;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.server.ResponseStatusException;
+
+@Service
+public class TaskService {
+
+    private static final TypeReference<Map<String, Object>> MAP = new TypeReference<>() {
+    };
+
+    private final CoordinatorKit kit;
+    private final TaskRepository tasks;
+    private final TaskAttemptRepository attempts;
+    private final TaskResultRepository results;
+    private final JobRepository jobs;
+    private final WorkerRepository workers;
+    private final WorkerTelemetryRepository telemetry;
+    private final EventLogRepository eventLogs;
+    private final ObjectMapper json;
+
+    public TaskService(
+            CoordinatorKit kit,
+            TaskRepository tasks,
+            TaskAttemptRepository attempts,
+            TaskResultRepository results,
+            JobRepository jobs,
+            WorkerRepository workers,
+            WorkerTelemetryRepository telemetry,
+            EventLogRepository eventLogs,
+            ObjectMapper json
+    ) {
+        this.kit = kit;
+        this.tasks = tasks;
+        this.attempts = attempts;
+        this.results = results;
+        this.jobs = jobs;
+        this.workers = workers;
+        this.telemetry = telemetry;
+        this.eventLogs = eventLogs;
+        this.json = json;
+    }
+
+    public long completedAttempts(String workerId) {
+        return attempts.countByWorker_IdAndStatus(workerId, TaskAttempt.COMPLETED);
+    }
+
+    public void saveTelemetry(WorkerTelemetry row) {
+        telemetry.save(row);
+    }
+
+    @Transactional(readOnly = true)
+    public List<Wire.TaskView> list(String sessionId, String masterToken) {
+        kit.requireMaster(sessionId, masterToken);
+        List<Task> rows = tasks.findByJob_Session_IdOrderByCreatedAtAscStartUnitAsc(sessionId);
+        return rows.stream().map(this::view).toList();
+    }
+
+    @Transactional(readOnly = true)
+    public Wire.TaskView get(String taskId, String masterToken) {
+        Task task = tasks.findById(taskId).orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "task not found"));
+        kit.requireMaster(task.getJob().getSession().getId(), masterToken);
+        return view(task);
+    }
+
+    @Transactional(readOnly = true)
+    public List<Wire.EventView> events(String sessionId, String masterToken) {
+        kit.requireMaster(sessionId, masterToken);
+        return eventLogs.findBySession_IdOrderByIdDesc(sessionId, PageRequest.of(0, 200)).stream()
+                .map(row -> new Wire.EventView(row.getId(), row.getLevel(), row.getKind(), row.getMessage(), kit.iso(row.getCreatedAt())))
+                .toList();
+    }
+
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public Wire.ClaimView claim(String sessionId, String workerId, String token) {
+        if (workerId == null || workerId.isBlank()) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "invalid worker token");
+        }
+        Worker worker = lockWorker(workerId, token);
+        if (!worker.getSession().getId().equals(sessionId)) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "invalid worker token");
+        }
+        Session session = worker.getSession();
+        if (!Session.ACTIVE.equals(session.getStatus())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "session is not active");
+        }
+        if (worker.isPaused()) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "worker is paused");
+        }
+        Settings prefs = kit.settings();
+        LocalDateTime now = kit.now();
+        if (touch(worker, now)) {
+            kit.log(session, "worker.online", worker.getDisplayName() + " heartbeat resumed");
+        }
+        for (Task existing : tasks.lockLive(worker.getId())) {
+            if (existing.getLeaseExpiresAt() == null || existing.getLeaseExpiresAt().isBefore(now) || existing.getLeaseToken() == null) {
+                expire(existing, now, "lease expired");
+                refresh(existing.getJob());
+            }
+        }
+        int held = tasks.lockLive(worker.getId()).size();
+        if (held >= Math.max(1, prefs.getMaxInflight())) {
+            kit.publish(session.getId(), "workers");
+            return new Wire.ClaimView(null);
+        }
+        Task task = null;
+        for (int pass = 0; pass < 5 && task == null; pass++) {
+            List<String> next = tasks.lockNextClaimableId(session.getId());
+            if (next.isEmpty()) {
+                break;
+            }
+            Task candidate = tasks.lockById(next.get(0)).orElse(null);
+            if (candidate != null && (Task.PENDING.equals(candidate.getStatus()) || Task.REQUEUED.equals(candidate.getStatus()))) {
+                task = candidate;
+            }
+        }
+        if (task == null) {
+            kit.publish(session.getId(), "workers");
+            return new Wire.ClaimView(null);
+        }
+        Job job = task.getJob();
+        TaskAttempt attempt = assign(task, worker, prefs, now);
+        if (Job.QUEUED.equals(job.getStatus())) {
+            job.setStatus(Job.RUNNING);
+        }
+        boolean again = task.getAttemptNumber() > 1;
+        kit.log(
+                session,
+                again ? "task.reassigned" : "task.assigned",
+                "Task " + task.getId().substring(0, 8) + (again ? " reassigned" : " assigned") + " to " + worker.getDisplayName()
+        );
+        kit.publish(session.getId(), "tasks");
+        return new Wire.ClaimView(payload(task, attempt, job));
+    }
+
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public Wire.ProgressView progress(String taskId, String workerId, String token, Wire.AttemptRequest request) {
+        Worker worker = lockWorker(workerId, token);
+        Task task = lockTask(taskId);
+        LocalDateTime now = kit.now();
+        TaskAttempt attempt = live(task, worker, request.attemptId(), request.leaseToken(), now);
+        Settings prefs = kit.settings();
+        if (Task.ASSIGNED.equals(task.getStatus())) {
+            task.setStatus(Task.RUNNING);
+            attempt.setStatus(TaskAttempt.RUNNING);
+            kit.log(worker.getSession(), "task.running", "Task " + task.getId().substring(0, 8) + " running on " + worker.getDisplayName());
+            kit.publish(worker.getSession().getId(), "tasks");
+        }
+        task.setLeaseExpiresAt(now.plusNanos(Math.round(prefs.getLeaseS() * 1_000_000_000L)));
+        touch(worker, now);
+        return new Wire.ProgressView(true, task.getStatus(), kit.iso(task.getLeaseExpiresAt()));
+    }
+
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public Wire.ResultView result(String taskId, String workerId, String token, Wire.AttemptRequest request) {
+        if (request.value() == null || request.elapsedMs() == null) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "value and elapsed_ms are required");
+        }
+        if (request.value() > 0xFFFFFFFFL) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "value is outside the unsigned 32-bit range");
+        }
+        Worker worker = lockWorker(workerId, token);
+        Task task = lockTask(taskId);
+        LocalDateTime now = kit.now();
+        TaskAttempt attempt = live(task, worker, request.attemptId(), request.leaseToken(), now);
+        Job job = jobs.lockById(task.getJob().getId()).orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "job not found"));
+        String payloadText = null;
+        boolean valid;
+        String reason;
+        if ("hash_chain".equals(job.getKind())) {
+            long expected = TileMath.hashChain(task.getStartUnit(), task.getEndUnit(), job.getSeed());
+            valid = request.value() == expected;
+            reason = valid ? "" : "result did not match the hash chain";
+        } else if ("mandelbrot".equals(job.getKind())) {
+            Map<String, Object> params = readMap(job.getParamsJson());
+            byte[] raw = decode(request.pixels());
+            int cols = integer(params, "cols");
+            int rows = integer(params, "rows");
+            int width = integer(params, "width");
+            int height = integer(params, "height");
+            int maxIter = integer(params, "max_iter");
+            int zoom = integer(params, "zoom", 1);
+            int[] rect = TileMath.tileRect(task.getStartUnit(), cols, rows, width, height);
+            valid = false;
+            reason = "tile pixels are missing or the wrong size";
+            if (raw != null && raw.length == (rect[2] - rect[0]) * (rect[3] - rect[1])) {
+                if (TileMath.fold(raw) != request.value()) {
+                    reason = "checksum does not match the tile pixels";
+                } else if (!TileMath.spotOk(raw, task.getStartUnit(), cols, rows, width, height, maxIter, zoom)) {
+                    reason = "sampled pixels do not match the Mandelbrot tile";
+                } else {
+                    valid = true;
+                    reason = "";
+                    payloadText = Base64.getEncoder().encodeToString(raw);
+                }
+            }
+        } else {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "unsupported job kind");
+        }
+        TaskResult stored = new TaskResult();
+        stored.setId(kit.newId());
+        stored.setTask(task);
+        stored.setAttempt(attempt);
+        stored.setValue(request.value());
+        stored.setElapsedMs(request.elapsedMs());
+        stored.setValid(valid);
+        stored.setReason(reason);
+        stored.setPayload(payloadText);
+        stored.setCreatedAt(now);
+        results.save(stored);
+        attempt.setFinishedAt(now);
+        worker.setLastTaskMs(request.elapsedMs());
+        touch(worker, now);
+        saveTelemetry(copyTelemetry(worker, valid ? "task" : "rejected", now));
+        if (valid) {
+            attempt.setStatus(TaskAttempt.COMPLETED);
+            task.setStatus(Task.COMPLETED);
+            task.setCompletedAt(now);
+            task.setResultId(stored.getId());
+            task.setLeaseToken(null);
+            task.setLeaseExpiresAt(null);
+            kit.log(job.getSession(), "task.completed", "Task " + task.getId().substring(0, 8) + " completed");
+        } else {
+            attempt.setStatus(TaskAttempt.REJECTED);
+            task.setStatus(Task.FAILED);
+            task.setLeaseToken(null);
+            task.setLeaseExpiresAt(null);
+            kit.log(
+                    job.getSession(),
+                    "task.failed",
+                    "Task " + task.getId().substring(0, 8) + " rejected a result from " + worker.getDisplayName(),
+                    EventLog.WARN
+            );
+        }
+        refresh(job);
+        kit.publish(job.getSession().getId(), "all");
+        return new Wire.ResultView(valid, task.getStatus(), task.getId(), reason);
+    }
+
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public Wire.ReleaseView release(String taskId, String workerId, String token, Wire.AttemptRequest request) {
+        Worker worker = lockWorker(workerId, token);
+        Task task = lockTask(taskId);
+        TaskAttempt attempt = attempts.findById(request.attemptId()).orElse(null);
+        if (attempt == null
+                || !attempt.getTask().getId().equals(task.getId())
+                || !attempt.getWorker().getId().equals(worker.getId())
+                || !attempt.getLeaseToken().equals(request.leaseToken())
+                || !request.leaseToken().equals(task.getLeaseToken())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "stale attempt ignored");
+        }
+        if (!Task.ASSIGNED.equals(task.getStatus()) && !Task.RUNNING.equals(task.getStatus())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "task is not held by this attempt");
+        }
+        LocalDateTime now = kit.now();
+        expire(task, now, "worker released the task");
+        refresh(task.getJob());
+        kit.publish(worker.getSession().getId(), "tasks");
+        return new Wire.ReleaseView(true, task.getStatus());
+    }
+
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public Wire.TaskView requeue(String taskId, String masterToken) {
+        Task task = lockTask(taskId);
+        Job job = jobs.lockById(task.getJob().getId()).orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "job not found"));
+        kit.requireMaster(job.getSession().getId(), masterToken);
+        if (Task.COMPLETED.equals(task.getStatus())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "completed tasks stay completed");
+        }
+        if (Task.PENDING.equals(task.getStatus()) || Task.REQUEUED.equals(task.getStatus())) {
+            return view(task);
+        }
+        LocalDateTime now = kit.now();
+        if (Task.ASSIGNED.equals(task.getStatus()) || Task.RUNNING.equals(task.getStatus())) {
+            expire(task, now, "master requeued the task");
+        } else if (Task.FAILED.equals(task.getStatus())) {
+            task.setStatus(Task.REQUEUED);
+            task.setAssignedWorker(null);
+            task.setLeaseToken(null);
+            task.setLeaseExpiresAt(null);
+            task.setStartedAt(null);
+            task.setCompletedAt(null);
+            task.setResultId(null);
+            kit.log(job.getSession(), "task.requeued", "Task " + task.getId().substring(0, 8) + " requeued by the master");
+        } else {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "task cannot be requeued");
+        }
+        refresh(job);
+        kit.publish(job.getSession().getId(), "tasks");
+        return view(task);
+    }
+
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public Wire.RecoverView recover(String sessionId, String masterToken) {
+        kit.requireMaster(sessionId, masterToken);
+        int[] counts = sweep();
+        return new Wire.RecoverView(counts[0], counts[1]);
+    }
+
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public Wire.DisconnectView testDisconnect(String sessionId, String masterToken, String workerId) {
+        kit.requireMaster(sessionId, masterToken);
+        Worker worker = workers.lockById(workerId).orElse(null);
+        if (worker == null || !worker.getSession().getId().equals(sessionId) || worker.getLeftAt() != null) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "worker not found");
+        }
+        LocalDateTime now = kit.now();
+        worker.setConnected(false);
+        releaseWorker(worker, now, "test disconnect");
+        kit.log(
+                worker.getSession(),
+                "worker.disconnected",
+                "Test disconnect for " + worker.getDisplayName() + ". This is a test operation, not a hardware failure.",
+                EventLog.WARN
+        );
+        kit.publish(sessionId, "all");
+        String status = WorkerService.statusOf(worker);
+        kit.closeWorkerSockets(workerId);
+        return new Wire.DisconnectView(true, workerId, status);
+    }
+
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public int[] sweep() {
+        Settings prefs = kit.settings();
+        LocalDateTime now = kit.now();
+        double interval = Math.max(prefs.getHeartbeatIntervalS(), 0.001);
+        int offline = 0;
+        List<String> changed = new ArrayList<>();
+        List<Worker> open = workers.findByLeftAtIsNull().stream().sorted(Comparator.comparing(Worker::getId)).toList();
+        for (Worker listed : open) {
+            Worker worker = workers.lockById(listed.getId()).orElse(null);
+            if (worker == null || worker.getLeftAt() != null) {
+                continue;
+            }
+            double gap = java.time.Duration.between(worker.getLastSeenAt(), now).toMillis() / 1000.0;
+            int missed = (int) Math.floor(gap / interval);
+            if (worker.isConnected() && gap > prefs.getHeartbeatTimeoutS()) {
+                worker.setConnected(false);
+                worker.setMissedHeartbeats(missed);
+                kit.log(
+                        worker.getSession(),
+                        "worker.offline",
+                        "Worker disconnected: " + worker.getDisplayName() + " missed the heartbeat timeout",
+                        EventLog.WARN
+                );
+                changed.add(worker.getSession().getId());
+                offline++;
+            } else if (worker.getMissedHeartbeats() != missed) {
+                worker.setMissedHeartbeats(missed);
+            }
+        }
+        int requeued = 0;
+        for (Task task : tasks.lockExpired(now)) {
+            if (task.getLeaseExpiresAt() == null || !task.getLeaseExpiresAt().isBefore(now)) {
+                continue;
+            }
+            expire(task, now, "lease expired");
+            Job job = task.getJob();
+            refresh(job);
+            changed.add(job.getSession().getId());
+            requeued++;
+        }
+        for (String sessionId : changed.stream().distinct().toList()) {
+            kit.publish(sessionId, "all");
+        }
+        return new int[] {offline, requeued};
+    }
+
+    public void releaseWorker(Worker worker, LocalDateTime now, String reason) {
+        for (Task task : tasks.lockLive(worker.getId())) {
+            expire(task, now, reason);
+            refresh(task.getJob());
+        }
+    }
+
+    private TaskAttempt assign(Task task, Worker worker, Settings prefs, LocalDateTime now) {
+        task.setAttemptNumber(task.getAttemptNumber() + 1);
+        String lease = kit.newToken(18);
+        TaskAttempt attempt = new TaskAttempt();
+        attempt.setId(kit.newId());
+        attempt.setTask(task);
+        attempt.setWorker(worker);
+        attempt.setAttemptNumber(task.getAttemptNumber());
+        attempt.setLeaseToken(lease);
+        attempt.setStatus(TaskAttempt.ASSIGNED);
+        attempt.setStartedAt(now);
+        attempts.save(attempt);
+        task.setStatus(Task.ASSIGNED);
+        task.setAssignedWorker(worker);
+        task.setLeaseToken(lease);
+        task.setLeaseExpiresAt(now.plusNanos(Math.round(prefs.getLeaseS() * 1_000_000_000L)));
+        task.setStartedAt(now);
+        task.setCompletedAt(null);
+        task.setResultId(null);
+        return attempt;
+    }
+
+    private TaskAttempt live(Task task, Worker worker, String attemptId, String leaseToken, LocalDateTime now) {
+        TaskAttempt attempt = attempts.findById(attemptId).orElse(null);
+        if (attempt == null
+                || !attempt.getTask().getId().equals(task.getId())
+                || !attempt.getWorker().getId().equals(worker.getId())
+                || !attempt.getLeaseToken().equals(leaseToken)
+                || !leaseToken.equals(task.getLeaseToken())
+                || attempt.getAttemptNumber() != task.getAttemptNumber()) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "stale attempt ignored");
+        }
+        if (!Task.ASSIGNED.equals(task.getStatus()) && !Task.RUNNING.equals(task.getStatus())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "task is not open for this attempt");
+        }
+        if (task.getLeaseExpiresAt() == null || task.getLeaseExpiresAt().isBefore(now)) {
+            expire(task, now, "lease expired");
+            refresh(task.getJob());
+            kit.publish(worker.getSession().getId(), "tasks");
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "lease expired; task requeued");
+        }
+        return attempt;
+    }
+
+    private void expire(Task task, LocalDateTime now, String reason) {
+        TaskAttempt attempt = attempts.findByTask_IdAndAttemptNumber(task.getId(), task.getAttemptNumber()).orElse(null);
+        if (attempt != null && (TaskAttempt.ASSIGNED.equals(attempt.getStatus()) || TaskAttempt.RUNNING.equals(attempt.getStatus()))) {
+            attempt.setStatus(TaskAttempt.EXPIRED);
+            attempt.setFinishedAt(now);
+        }
+        boolean limited = task.getAttemptNumber() >= CoordinatorKit.MAX_ATTEMPTS;
+        task.setStatus(limited ? Task.FAILED : Task.REQUEUED);
+        task.setAssignedWorker(null);
+        task.setLeaseToken(null);
+        task.setLeaseExpiresAt(null);
+        task.setStartedAt(null);
+        Session session = task.getJob().getSession();
+        String prefix = "Task " + task.getId().substring(0, 8);
+        if (reason.contains("lease expired")) {
+            kit.log(session, "lease.expired", "Lease expired for task " + task.getId().substring(0, 8), EventLog.WARN);
+        }
+        if (limited) {
+            kit.log(session, "task.failed", prefix + " reached the retry limit (" + reason + ")", EventLog.WARN);
+        } else {
+            kit.log(session, "task.requeued", prefix + " requeued (" + reason + ")", EventLog.WARN);
+        }
+    }
+
+    private void refresh(Job job) {
+        Job locked = jobs.lockById(job.getId()).orElse(job);
+        List<Task> rows = tasks.findByJob_IdOrderByStartUnitAsc(locked.getId());
+        if (rows.isEmpty()) {
+            return;
+        }
+        boolean allCompleted = rows.stream().allMatch(task -> Task.COMPLETED.equals(task.getStatus()));
+        String previous = locked.getStatus();
+        if (allCompleted) {
+            if ("mandelbrot".equals(locked.getKind())) {
+                Map<String, Object> params = readMap(locked.getParamsJson());
+                for (Task task : rows) {
+                    TaskResult result = task.getResultId() == null ? null : results.findById(task.getResultId()).orElse(null);
+                    if (result == null || !result.isValid() || result.getPayload() == null) {
+                        throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR, "completed task is missing a valid result");
+                    }
+                }
+                Map<String, Object> assembled = new LinkedHashMap<>();
+                assembled.put("kind", "mandelbrot");
+                assembled.put("width", integer(params, "width"));
+                assembled.put("height", integer(params, "height"));
+                assembled.put("max_iter", integer(params, "max_iter"));
+                assembled.put("zoom", integer(params, "zoom", 1));
+                assembled.put("cols", integer(params, "cols"));
+                assembled.put("rows", integer(params, "rows"));
+                locked.setAssembledJson(write(assembled));
+            } else {
+                List<Map<String, Object>> chunks = new ArrayList<>();
+                for (Task task : rows) {
+                    TaskResult result = task.getResultId() == null ? null : results.findById(task.getResultId()).orElse(null);
+                    if (result == null || !result.isValid()) {
+                        throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR, "completed task is missing a valid result");
+                    }
+                    Map<String, Object> chunk = new LinkedHashMap<>();
+                    chunk.put("start", task.getStartUnit());
+                    chunk.put("end", task.getEndUnit());
+                    chunk.put("value", result.getValue());
+                    chunks.add(chunk);
+                }
+                locked.setAssembledJson(write(Map.of("kind", locked.getKind(), "chunks", chunks)));
+            }
+            locked.setStatus(Job.COMPLETED);
+            if (locked.getCompletedAt() == null) {
+                locked.setCompletedAt(kit.now());
+            }
+            if (!Job.COMPLETED.equals(previous)) {
+                kit.log(locked.getSession(), "job.completed", "Job " + locked.getName() + " completed");
+            }
+            return;
+        }
+        locked.setCompletedAt(null);
+        locked.setAssembledJson(null);
+        boolean anyFailed = rows.stream().anyMatch(task -> Task.FAILED.equals(task.getStatus()));
+        boolean allTerminal = rows.stream().allMatch(task -> Task.COMPLETED.equals(task.getStatus()) || Task.FAILED.equals(task.getStatus()));
+        if (anyFailed && allTerminal) {
+            locked.setStatus(Job.NEEDS_ATTENTION);
+        } else if (rows.stream().anyMatch(task -> !Task.PENDING.equals(task.getStatus()))) {
+            locked.setStatus(Job.RUNNING);
+        } else {
+            locked.setStatus(Job.QUEUED);
+        }
+    }
+
+    private Wire.TaskView view(Task task) {
+        List<TaskAttempt> rows = attempts.findByTask_IdInOrderByAttemptNumberAsc(List.of(task.getId()));
+        List<String> attemptIds = rows.stream().map(TaskAttempt::getId).toList();
+        Map<String, TaskResult> byAttempt = new LinkedHashMap<>();
+        if (!attemptIds.isEmpty()) {
+            for (TaskResult result : results.findByAttempt_IdIn(attemptIds)) {
+                byAttempt.putIfAbsent(result.getAttempt().getId(), result);
+            }
+        }
+        List<Wire.AttemptView> attemptViews = new ArrayList<>();
+        for (TaskAttempt attempt : rows) {
+            TaskResult result = byAttempt.get(attempt.getId());
+            attemptViews.add(new Wire.AttemptView(
+                    attempt.getId(),
+                    attempt.getWorker().getId(),
+                    attempt.getAttemptNumber(),
+                    attempt.getStatus(),
+                    kit.iso(attempt.getStartedAt()),
+                    kit.iso(attempt.getFinishedAt()),
+                    result == null ? null : result.isValid(),
+                    result == null ? null : result.getValue(),
+                    result == null ? null : result.getElapsedMs(),
+                    result == null ? null : result.getReason()
+            ));
+        }
+        return new Wire.TaskView(
+                task.getId(),
+                task.getJob().getId(),
+                task.getStatus(),
+                task.getAssignedWorker() == null ? null : task.getAssignedWorker().getId(),
+                task.getAttemptNumber(),
+                kit.iso(task.getLeaseExpiresAt()),
+                task.getStartUnit(),
+                task.getEndUnit(),
+                kit.iso(task.getCreatedAt()),
+                kit.iso(task.getStartedAt()),
+                kit.iso(task.getCompletedAt()),
+                task.getResultId(),
+                attemptViews
+        );
+    }
+
+    private Wire.ClaimedTask payload(Task task, TaskAttempt attempt, Job job) {
+        Integer width = null;
+        Integer height = null;
+        Integer maxIter = null;
+        Integer cols = null;
+        Integer rows = null;
+        Integer zoom = null;
+        Integer tile = null;
+        Integer x0 = null;
+        Integer y0 = null;
+        Integer x1 = null;
+        Integer y1 = null;
+        if ("mandelbrot".equals(job.getKind()) && job.getParamsJson() != null) {
+            Map<String, Object> params = readMap(job.getParamsJson());
+            cols = integer(params, "cols");
+            rows = integer(params, "rows");
+            width = integer(params, "width");
+            height = integer(params, "height");
+            maxIter = integer(params, "max_iter");
+            zoom = integer(params, "zoom", 1);
+            int[] rect = TileMath.tileRect(task.getStartUnit(), cols, rows, width, height);
+            tile = task.getStartUnit();
+            x0 = rect[0];
+            y0 = rect[1];
+            x1 = rect[2];
+            y1 = rect[3];
+        }
+        return new Wire.ClaimedTask(
+                task.getId(),
+                job.getId(),
+                attempt.getId(),
+                attempt.getAttemptNumber(),
+                attempt.getLeaseToken(),
+                kit.iso(task.getLeaseExpiresAt()),
+                job.getKind(),
+                task.getStartUnit(),
+                task.getEndUnit(),
+                job.getSeed(),
+                width,
+                height,
+                maxIter,
+                cols,
+                rows,
+                zoom,
+                tile,
+                x0,
+                y0,
+                x1,
+                y1
+        );
+    }
+
+    private Worker lockWorker(String workerId, String token) {
+        Worker worker = workers.lockById(workerId == null ? "" : workerId).orElse(null);
+        if (worker == null || !kit.tokenOk(worker.getWorkerTokenHash(), token)) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "invalid worker token");
+        }
+        if (worker.getLeftAt() != null) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "worker has left the session");
+        }
+        return worker;
+    }
+
+    private Task lockTask(String taskId) {
+        return tasks.lockById(taskId).orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "task not found"));
+    }
+
+    private static boolean touch(Worker worker, LocalDateTime now) {
+        boolean reconnected = !worker.isConnected();
+        worker.setLastSeenAt(now);
+        worker.setMissedHeartbeats(0);
+        worker.setConnected(true);
+        return reconnected;
+    }
+
+    private WorkerTelemetry copyTelemetry(Worker worker, String note, LocalDateTime now) {
+        WorkerTelemetry row = new WorkerTelemetry();
+        row.setWorker(worker);
+        row.setHardwareConcurrency(worker.getHardwareConcurrency());
+        row.setDeviceMemoryGb(worker.getDeviceMemoryGb());
+        row.setBenchmarkMs(worker.getBenchmarkMs());
+        row.setLastTaskMs(worker.getLastTaskMs());
+        row.setUserAgent(worker.getUserAgent());
+        row.setBrowser(worker.getBrowser());
+        row.setDeviceType(worker.getDeviceType());
+        row.setNote(note);
+        row.setRecordedAt(now);
+        return row;
+    }
+
+    private static byte[] decode(String text) {
+        if (text == null || text.isBlank()) {
+            return null;
+        }
+        try {
+            return Base64.getDecoder().decode(text);
+        } catch (IllegalArgumentException exception) {
+            return null;
+        }
+    }
+
+    private Map<String, Object> readMap(String value) {
+        try {
+            return json.readValue(value, MAP);
+        } catch (Exception exception) {
+            throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR, "Unexpected error");
+        }
+    }
+
+    private String write(Object value) {
+        try {
+            return json.writeValueAsString(value);
+        } catch (Exception exception) {
+            throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR, "Unexpected error");
+        }
+    }
+
+    private static int integer(Map<String, Object> params, String key) {
+        return integer(params, key, null);
+    }
+
+    private static int integer(Map<String, Object> params, String key, Integer fallback) {
+        Object value = params.get(key);
+        if (value instanceof Number number) {
+            return number.intValue();
+        }
+        if (fallback != null) {
+            return fallback;
+        }
+        throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR, "Unexpected error");
+    }
+}
