@@ -14,7 +14,7 @@ import type {
   Submission,
   WorkItem,
 } from "../types";
-import { Button, Field, Mark, inputClass } from "../ui";
+import { BrandMark, Button, Field, inputClass } from "../ui";
 
 type Tab =
   | "overview"
@@ -158,12 +158,8 @@ export function ContributorWorkspace(props: {
   return (
     <div data-testid="contributor-dashboard" className="min-h-screen w-full overflow-x-hidden md:grid" style={{ gridTemplateColumns: "220px minmax(0,1fr)" }}>
       <aside className="glass-nav border-r border-line md:min-h-screen">
-        <div className="flex items-center gap-3 px-4 py-5">
-          <Mark className="h-8 w-8 shrink-0" />
-          <div className="min-w-0">
-            <p className="truncate text-sm font-semibold tracking-tight">ComputeLink</p>
-            <p className="text-xs text-muted">Contributor workspace</p>
-          </div>
+        <div className="px-4 py-5">
+          <BrandMark subtitle="Contributor workspace" />
         </div>
         <nav className="flex gap-1 overflow-x-auto px-2 pb-3 md:flex-col md:gap-0.5">
           {NAV.map((item) => (

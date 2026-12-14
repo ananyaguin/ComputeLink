@@ -1,19 +1,19 @@
 import { useState } from "react";
 import { api } from "../api";
 import { clearAccount, loadAccount, type Account } from "../storage";
-import { Button, Mark } from "../ui";
+import { BrandMark, Button } from "../ui";
 import { AccountForm } from "./AccountForm";
 
 export function AccountPage() {
   const [account, setAccount] = useState<Account | null>(() => loadAccount());
   return (
     <main className="mx-auto flex min-h-screen max-w-md flex-col justify-center px-6 py-10">
-      <div className="glass-panel mb-6 flex items-center gap-3 rounded-2xl px-4 py-3">
-        <Mark />
-        <div>
-          <h1 className="text-xl font-semibold tracking-tight">ComputeLink</h1>
-          <p className="text-xs text-muted">Owner and contributor accounts</p>
-        </div>
+      <div className="glass-panel mb-6 rounded-2xl px-4 py-3">
+        <BrandMark
+          markClassName="h-9 w-9 shrink-0"
+          titleClassName="text-xl font-semibold tracking-tight"
+          subtitle="Owner and contributor accounts"
+        />
       </div>
       <div className="surface-card rounded-2xl p-5">
         {account ? (

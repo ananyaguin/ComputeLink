@@ -30,7 +30,7 @@ import {
 import type { ClaimedTask, JoinInfo, JoinResult, Membership, Offer, SessionStatus, WorkItem, WorkerStatus } from "../types";
 import { ContributorWorkspace } from "../contributor/Workspace";
 import { AccountForm } from "./AccountForm";
-import { Button, Field, Mark, inputClass } from "../ui";
+import { BrandMark, Button, Field, inputClass } from "../ui";
 
 type Participation = "active" | "paused";
 type Gate = "loading" | "ready" | "removed";
@@ -79,7 +79,7 @@ export function Join({ sessionId: routeSessionId, token }: { sessionId: string; 
   const rotations = useRef(0);
 
   useEffect(() => {
-    document.title = "ComputeLink · Contributor";
+    document.title = "SWARM AI · Contributor";
   }, []);
 
   useEffect(() => {
@@ -944,12 +944,12 @@ function OfferList({
 function Shell({ wide, children }: { wide?: boolean; children: ReactNode }) {
   return (
     <main className={`mx-auto min-h-screen w-full overflow-x-hidden px-4 py-6 sm:px-6 sm:py-8 ${wide ? "max-w-3xl" : "max-w-lg"}`}>
-      <div className="glass-panel mb-5 flex items-center gap-3 rounded-2xl px-4 py-3">
-        <Mark />
-        <div className="min-w-0">
-          <h1 className="text-xl font-semibold tracking-tight">ComputeLink</h1>
-          <p className="text-sm text-muted">Distributed computing invitation</p>
-        </div>
+      <div className="glass-panel mb-5 rounded-2xl px-4 py-3">
+        <BrandMark
+          markClassName="h-9 w-9 shrink-0"
+          titleClassName="text-xl font-semibold tracking-tight"
+          subtitle="Distributed computing invitation"
+        />
       </div>
       {wide ? children : <div className="surface-card rounded-2xl p-4 sm:p-5">{children}</div>}
     </main>

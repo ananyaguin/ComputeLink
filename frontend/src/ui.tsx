@@ -114,21 +114,56 @@ export function Icon({ name, className = "h-4 w-4" }: { name: IconName; classNam
   }
 }
 
+/** User-facing product name. Internal keys and repo names stay ComputeLink / swarm-ai-*. */
+export const BRAND_NAME = "SWARM AI";
+
 export function Mark({ className = "h-9 w-9" }: { className?: string }) {
   return (
     <svg viewBox="0 0 32 32" className={className} aria-hidden>
       <defs>
-        <linearGradient id="cl-mark" x1="4" y1="4" x2="28" y2="28">
+        <linearGradient id="swarm-mark" x1="4" y1="4" x2="28" y2="28">
           <stop stopColor="#42CDB0" />
           <stop offset="1" stopColor="#239E91" />
         </linearGradient>
       </defs>
-      <rect width="32" height="32" rx="9" fill="url(#cl-mark)" />
-      <circle cx="10" cy="16" r="2" fill="#071426" />
-      <circle cx="22" cy="10" r="2" fill="#071426" />
-      <circle cx="22" cy="22" r="2" fill="#071426" />
-      <path d="M12 16h8M12 15.2 20.2 11M12 16.8 20.2 21" stroke="#071426" strokeWidth="1.4" />
+      <rect width="32" height="32" rx="9" fill="url(#swarm-mark)" />
+      <circle cx="16" cy="16" r="2.4" fill="#071426" />
+      <circle cx="8" cy="11" r="1.7" fill="#071426" />
+      <circle cx="24" cy="11" r="1.7" fill="#071426" />
+      <circle cx="9" cy="22" r="1.7" fill="#071426" />
+      <circle cx="23" cy="22" r="1.7" fill="#071426" />
+      <path
+        d="M14.2 15.2 9.4 12.2M17.8 15.2 22.6 12.2M14.4 17.4 10.4 20.8M17.6 17.4 21.6 20.8"
+        stroke="#071426"
+        strokeWidth="1.3"
+        strokeLinecap="round"
+      />
     </svg>
+  );
+}
+
+export function BrandMark({
+  className = "",
+  markClassName = "h-8 w-8 shrink-0",
+  titleClassName = "text-sm font-semibold tracking-tight",
+  subtitle,
+}: {
+  className?: string;
+  markClassName?: string;
+  titleClassName?: string;
+  subtitle?: string;
+}) {
+  return (
+    <div className={`flex min-w-0 items-center gap-3 ${className}`}>
+      <Mark className={markClassName} />
+      <div className="min-w-0">
+        <p className={`truncate ${titleClassName}`}>
+          <span className="tracking-[0.04em]">SWARM</span>
+          <span className="ml-1.5 font-medium text-accent">AI</span>
+        </p>
+        {subtitle ? <p className="truncate text-xs text-muted">{subtitle}</p> : null}
+      </div>
+    </div>
   );
 }
 

@@ -179,7 +179,7 @@ export function Scheduler({ data }: PanelProps) {
                 <li key={reason}>{reason}</li>
               ))}
               <li>
-                Reassignment in this build happens when a lease expires or the disconnect test runs. The prediction service does not reassign tasks, and failure risk estimates unavailability to ComputeLink.
+                Reassignment in this build happens when a lease expires or the disconnect test runs. The prediction service does not reassign tasks, and failure risk estimates unavailability to SWARM AI.
               </li>
             </ul>
           </>

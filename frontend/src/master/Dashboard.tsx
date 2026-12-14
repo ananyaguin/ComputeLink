@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { ApiError, api, loadDashboard } from "../api";
 import { openSocket, type SocketState } from "../socket";
 import { clearAccount, clearMaster, loadAccount, loadMaster, saveMaster, type MasterCreds } from "../storage";
-import { Button, Field, Icon, Mark, Pill, Skeleton, inputClass, type IconName } from "../ui";
+import { BrandMark, Button, Field, Icon, Pill, Skeleton, inputClass, type IconName } from "../ui";
 import { Analytics } from "./Analytics";
 import { Assistant } from "./Assistant";
 import { Fleet } from "./Fleet";
@@ -162,7 +162,7 @@ export function Dashboard() {
   }, []);
 
   useEffect(() => {
-    document.title = data ? `ComputeLink · ${data.session.name}` : "ComputeLink";
+    document.title = data ? `SWARM AI · ${data.session.name}` : "SWARM AI";
   }, [data]);
 
   useEffect(() => {
@@ -311,12 +311,10 @@ export function Dashboard() {
     <div className="min-h-screen md:grid" style={{ gridTemplateColumns: collapsed ? "76px minmax(0,1fr)" : "240px minmax(0,1fr)" }}>
       <aside className="glass-nav border-r border-line md:min-h-screen">
         <div className="flex items-center gap-3 px-4 py-5">
-          <Mark className="h-8 w-8 shrink-0" />
-          {collapsed ? null : (
-            <div className="min-w-0">
-              <p className="truncate text-sm font-semibold tracking-tight">ComputeLink</p>
-              <p className="text-xs text-muted">Owner control center</p>
-            </div>
+          {collapsed ? (
+            <BrandMark className="justify-center" markClassName="h-8 w-8 shrink-0" titleClassName="sr-only" />
+          ) : (
+            <BrandMark subtitle="Owner control center" />
           )}
         </div>
         <nav className="flex gap-1 overflow-x-auto px-2 pb-3 md:flex-col md:gap-0.5">
@@ -451,13 +449,7 @@ function Welcome({
     <main className="min-h-screen">
       <div className="mx-auto flex min-h-screen max-w-5xl flex-col px-6 py-8">
         <header className="glass-panel flex items-center justify-between gap-4 rounded-2xl px-4 py-3">
-          <div className="flex items-center gap-3">
-            <Mark />
-            <div>
-              <p className="text-sm font-semibold tracking-tight">ComputeLink</p>
-              <p className="text-xs text-muted">Distributed browser computing</p>
-            </div>
-          </div>
+          <BrandMark markClassName="h-9 w-9 shrink-0" subtitle="Distributed browser computing" />
           <div className="flex items-center gap-3">
             <a className="text-sm text-muted underline-offset-2 hover:text-accent hover:underline" href="/account">
               Register or log in
@@ -471,7 +463,9 @@ function Welcome({
         <div className="infra-hero relative mt-8 overflow-hidden rounded-3xl border border-line px-6 py-12 sm:px-10">
           <div className="relative z-10">
             <p className="text-[11px] font-medium uppercase tracking-[0.16em] text-accent">Infrastructure platform</p>
-            <h1 className="mt-3 max-w-2xl text-4xl font-semibold tracking-tight sm:text-5xl">ComputeLink</h1>
+            <h1 className="mt-3 max-w-2xl text-4xl font-semibold tracking-tight sm:text-5xl">
+              <span className="tracking-[0.04em]">SWARM</span> <span className="text-accent">AI</span>
+            </h1>
             <p className="mt-2 max-w-xl text-lg text-text/90">Your Computing Power. Connected.</p>
             <p className="mt-4 max-w-2xl text-base leading-7 text-muted">
               An owner creates a session. Contributors open an invitation, consent, and run tasks in their own browsers. Java assigns the work and checks every result. Python only recommends a worker.
@@ -527,7 +521,7 @@ function Welcome({
           </p>
         ) : null}
         <footer className="mt-10 border-t border-line py-6 text-xs leading-5 text-muted">
-          ComputeLink runs in the browser you leave open. It does not keep computing after that browser closes, and it does not combine the memory of several machines into one.
+          SWARM AI runs in the browser you leave open. It does not keep computing after that browser closes, and it does not combine the memory of several machines into one.
         </footer>
       </div>
       {dialogOpen ? (
