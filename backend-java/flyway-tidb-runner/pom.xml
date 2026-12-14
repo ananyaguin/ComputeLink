@@ -1,0 +1,66 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Isolated Flyway runner for TiDB Cloud recovery only.
+  Does not modify the application pom.xml.
+  Invoke via ../flyway-tidb-runner/run.sh from this directory, or:
+    ./run.sh dry-run | repair | migrate
+-->
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+
+    <groupId>com.computelink</groupId>
+    <artifactId>flyway-tidb-runner</artifactId>
+    <version>0.0.0-temp</version>
+    <packaging>pom</packaging>
+    <name>ComputeLink Flyway TiDB Runner</name>
+    <description>Temporary isolated Flyway repair/migrate runner for TiDB Cloud. Not part of the application build.</description>
+
+    <properties>
+        <flyway.version>11.7.2</flyway.version>
+        <mysql-connector.version>9.7.0</mysql-connector.version>
+        <!-- Overridden by run.sh from environment; placeholders rejected if unset. -->
+        <flyway.url></flyway.url>
+        <flyway.user></flyway.user>
+        <flyway.password></flyway.password>
+        <flyway.locations>filesystem:${migration.dir}</flyway.locations>
+        <migration.dir>${project.basedir}/../src/main/resources/db/migration</migration.dir>
+    </properties>
+
+    <build>
+        <plugins>
+            <plugin>
+                <groupId>org.flywaydb</groupId>
+                <artifactId>flyway-maven-plugin</artifactId>
+                <version>${flyway.version}</version>
+                <configuration>
+                    <url>${flyway.url}</url>
+                    <user>${flyway.user}</user>
+                    <password>${flyway.password}</password>
+                    <locations>
+                        <location>${flyway.locations}</location>
+                    </locations>
+                    <driver>com.mysql.cj.jdbc.Driver</driver>
+                </configuration>
+                <dependencies>
+                    <dependency>
+                        <groupId>org.flywaydb</groupId>
+                        <artifactId>flyway-mysql</artifactId>
+                        <version>${flyway.version}</version>
+                    </dependency>
+                    <dependency>
+                        <groupId>org.flywaydb</groupId>
+                        <artifactId>flyway-core</artifactId>
+                        <version>${flyway.version}</version>
+                    </dependency>
+                    <dependency>
+                        <groupId>com.mysql</groupId>
+                        <artifactId>mysql-connector-j</artifactId>
+                        <version>${mysql-connector.version}</version>
+                    </dependency>
+                </dependencies>
+            </plugin>
+        </plugins>
+    </build>
+</project>
