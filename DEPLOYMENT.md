@@ -36,3 +36,7 @@ Browsers on phones reject `http://` links when the OS or chat app forces HTTPS, 
 | `VITE_PUBLIC_AI_URL` | Frontend build | Absolute prediction-service origin when not reachable via page host + AI port. |
 
 Put TLS on a reverse proxy in front of the published ports. The Spring Boot process does not terminate HTTPS. After TLS is live, regenerate invitation links so they are `https://` public URLs — never `localhost`.
+
+## Render production
+
+See [`RENDER.md`](RENDER.md) and the Blueprint [`render.yaml`](render.yaml). Private MySQL/Java/AI plus a public nginx frontend require a paid Render plan for private services and disks.

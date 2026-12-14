@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#071426" />
+    <title>ComputeLink · Offline</title>
+    <style>
+      body {
+        margin: 0;
+        min-height: 100vh;
+        display: grid;
+        place-items: center;
+        background: #071426;
+        color: #e8eef7;
+        font-family: system-ui, sans-serif;
+        padding: 1.5rem;
+      }
+      main {
+        max-width: 28rem;
+        border: 1px solid #243247;
+        border-radius: 1rem;
+        padding: 1.25rem 1.5rem;
+        background: #0f1a2b;
+      }
+      h1 { font-size: 1.15rem; margin: 0 0 0.5rem; }
+      p { margin: 0.4rem 0; color: #9fb0c7; font-size: 0.95rem; line-height: 1.45; }
+      button {
+        margin-top: 1rem;
+        background: #42cdb0;
+        color: #071426;
+        border: 0;
+        border-radius: 0.75rem;
+        padding: 0.55rem 0.9rem;
+        font-weight: 600;
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>You are offline</h1>
+      <p>The ComputeLink app shell is available, but the Java coordinator cannot be reached.</p>
+      <p>Queued results and checkpoints stay in IndexedDB on this device until you reconnect. Closing the browser stops computing.</p>
+      <button type="button" onclick="location.reload()">Retry</button>
+    </main>
+  </body>
+</html>

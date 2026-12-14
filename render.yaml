@@ -1,0 +1,106 @@
+# ComputeLink — Render Blueprint
+# Private MySQL + Java + AI; public frontend (HTTPS) proxies /api and /ws to Java.
+# Secrets: set in the Render dashboard (sync: false). Do not commit real passwords.
+#
+# NOTE: Private services and persistent disks typically require a paid Render plan.
+# Approve plan upgrades before creating this Blueprint if you are on Free.
+
+services:
+  # --- MySQL (private) ---
+  - type: pserv
+    name: computelink-mysql
+    runtime: docker
+    plan: starter
+    dockerfilePath: ./deploy/mysql/Dockerfile
+    dockerContext: ./deploy/mysql
+    autoDeploy: false
+    disk:
+      name: computelink-mysql-data
+      mountPath: /var/lib/mysql
+      sizeGB: 10
+    envVars:
+      - key: MYSQL_DATABASE
+        value: computelink_db
+      - key: MYSQL_USER
+        sync: false
+      - key: MYSQL_PASSWORD
+        sync: false
+      - key: MYSQL_ROOT_PASSWORD
+        sync: false
+
+  # --- Python AI (private) ---
+  - type: pserv
+    name: computelink-ai
+    runtime: docker
+    plan: starter
+    dockerfilePath: ./ai-service/Dockerfile
+    dockerContext: ./ai-service
+    autoDeploy: true
+    healthCheckPath: /v1/health
+    envVars:
+      - key: PORT
+        value: "8001"
+
+  # --- Java coordinator (private) ---
+  - type: pserv
+    name: computelink-java
+    runtime: docker
+    plan: starter
+    dockerfilePath: ./backend-java/Dockerfile
+    dockerContext: ./backend-java
+    autoDeploy: true
+    healthCheckPath: /api/health
+    disk:
+      name: computelink-assets
+      mountPath: /var/computelink/assets
+      sizeGB: 5
+    envVars:
+      - key: PORT
+        value: "8080"
+      - key: COMPUTELINK_ASSET_DIR
+        value: /var/computelink/assets
+      - key: COMPUTELINK_SCHEDULER
+        value: eager
+      - key: DB_HOST
+        fromService:
+          type: pserv
+          name: computelink-mysql
+          property: host
+      - key: DB_PORT
+        value: "3306"
+      - key: DB_NAME
+        value: computelink_db
+      - key: DB_USERNAME
+        sync: false
+      - key: DB_PASSWORD
+        sync: false
+      # Private DNS name + fixed PORT from this Blueprint (must include http://).
+      - key: COMPUTELINK_AI_URL
+        value: http://computelink-ai:8001
+      - key: COMPUTELINK_AI_TOKEN
+        sync: false
+      # Set after first deploy to https://<frontend>.onrender.com
+      - key: COMPUTELINK_PUBLIC_FRONTEND_URL
+        sync: false
+      - key: COMPUTELINK_CORS_ORIGINS
+        sync: false
+      - key: DB_USE_SSL
+        value: "false"
+
+  # --- Frontend (public HTTPS) ---
+  - type: web
+    name: computelink-frontend
+    runtime: docker
+    plan: starter
+    dockerfilePath: ./frontend/Dockerfile
+    dockerContext: ./frontend
+    autoDeploy: true
+    healthCheckPath: /
+    dockerBuildArgs:
+      VITE_BACKEND_SAME_ORIGIN: "1"
+    envVars:
+      - key: PORT
+        value: "80"
+      # host:port only (no scheme) — nginx proxy_pass target.
+      - key: JAVA_UPSTREAM
+        value: computelink-java:8080

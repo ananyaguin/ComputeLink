@@ -287,7 +287,15 @@ export function Jobs({ data, now, masterToken, reload, reportError }: PanelProps
     if (!job?.params) return;
     setBaseline((prev) => ({ ...prev, [jobId]: "running" }));
     try {
-      const elapsed = await runLocalBaseline(job.params);
+      const params = job.params;
+      const elapsed = await runLocalBaseline({
+        width: params.width,
+        height: params.height,
+        max_iter: params.max_iter ?? 200,
+        cols: params.cols ?? 1,
+        rows: params.rows ?? 1,
+        zoom: params.zoom,
+      });
       setBaseline((prev) => ({ ...prev, [jobId]: elapsed }));
     } catch (error) {
       setBaseline((prev) => {

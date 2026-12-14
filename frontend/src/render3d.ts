@@ -128,7 +128,6 @@ export function renderTile(
 }
 
 export function foldBytes(data: Uint8Array): number {
-  const MASK = 0xffffffff;
   const MULTIPLIER = 1664525;
   const INCREMENT = 1013904223;
   let acc = 0;

@@ -1,8 +1,10 @@
 server:
-  port: 8080
+  # Render injects PORT; local/dev defaults to 8080.
+  port: ${PORT:${SERVER_PORT:8080}}
   error:
     include-message: never
     include-stacktrace: never
+  forward-headers-strategy: framework
 
 spring:
   application:
@@ -10,7 +12,7 @@ spring:
   jackson:
     property-naming-strategy: SNAKE_CASE
   datasource:
-    url: jdbc:mysql://${DB_HOST:localhost}:${DB_PORT:3306}/${DB_NAME:computelink_db}?allowPublicKeyRetrieval=true&useSSL=false&serverTimezone=UTC
+    url: jdbc:mysql://${DB_HOST:localhost}:${DB_PORT:3306}/${DB_NAME:computelink_db}?allowPublicKeyRetrieval=true&useSSL=${DB_USE_SSL:false}&requireSSL=${DB_REQUIRE_SSL:false}&serverTimezone=UTC
     username: ${DB_USERNAME:}
     password: ${DB_PASSWORD:}
     hikari:
