@@ -80,18 +80,49 @@ public class WorkerService {
 
     @Transactional(readOnly = true)
     public Wire.JoinInfo invitation(String token) {
-        Session session = kit.findInvitation(token).orElseThrow(() ->
-                new ResponseStatusException(HttpStatus.NOT_FOUND, "This invitation does not exist or has been revoked."));
-        if (session.getJoinTokenExpiresAt().isBefore(kit.now())) {
-            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "This invitation has expired.");
-        }
-        if (Session.STOPPED.equals(session.getStatus())) {
-            throw new ResponseStatusException(HttpStatus.CONFLICT, "This session has stopped and is not accepting contributors.");
-        }
-        if (Session.COMPLETED.equals(session.getStatus())) {
-            throw new ResponseStatusException(HttpStatus.CONFLICT, "This session is completed and is not accepting contributors.");
-        }
+        Session session = openInvitation(token);
         return joinInfo(session.getId(), token);
+    }
+
+    @Transactional(readOnly = true)
+    public Wire.MembershipView membership(String invitationToken, String userToken) {
+        Session session = openInvitation(invitationToken);
+        User user = accounts.requireUser(userToken);
+        return membershipView(session, user);
+    }
+
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public Wire.JoinResult reconnect(String sessionId, String joinToken, String userToken) {
+        Session session = kit.requireSession(sessionId);
+        rejectJoin(session, joinToken);
+        User user = accounts.requireUser(userToken);
+        SessionMember member = members.findBySession_IdAndUser_Id(session.getId(), user.getId()).orElse(null);
+        if (member == null || member.getWorkerId() == null) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "Join this session before reconnecting.");
+        }
+        if (member.getRemovedAt() != null) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "You were removed from this session.");
+        }
+        Worker worker = workers.lockById(member.getWorkerId()).orElse(null);
+        if (worker == null || worker.getLeftAt() != null || !worker.getSession().getId().equals(session.getId())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "You left this session. Join again to participate.");
+        }
+        String workerToken = kit.newToken();
+        worker.setWorkerTokenHash(kit.sha256(workerToken));
+        LocalDateTime now = kit.now();
+        if (touch(worker, now)) {
+            kit.log(session, "worker.online", worker.getDisplayName() + " reconnected");
+        }
+        kit.publish(session.getId(), "workers");
+        Settings prefs = kit.settings();
+        return new Wire.JoinResult(
+                worker.getId(),
+                workerToken,
+                worker.getDisplayName(),
+                session.getStatus(),
+                prefs.getHeartbeatIntervalS(),
+                prefs.getBenchmarkIters()
+        );
     }
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
@@ -379,6 +410,53 @@ public class WorkerService {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "worker has left the session");
         }
         return worker;
+    }
+
+    private Session openInvitation(String token) {
+        Session session = kit.findInvitation(token).orElseThrow(() ->
+                new ResponseStatusException(HttpStatus.NOT_FOUND, "This invitation does not exist or has been revoked."));
+        if (session.getJoinTokenExpiresAt().isBefore(kit.now())) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "This invitation has expired.");
+        }
+        if (Session.STOPPED.equals(session.getStatus())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "This session has stopped and is not accepting contributors.");
+        }
+        if (Session.COMPLETED.equals(session.getStatus())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "This session is completed and is not accepting contributors.");
+        }
+        return session;
+    }
+
+    private Wire.MembershipView membershipView(Session session, User user) {
+        SessionMember member = members.findBySession_IdAndUser_Id(session.getId(), user.getId()).orElse(null);
+        String state = "none";
+        Worker worker = null;
+        if (member != null && member.getRemovedAt() != null) {
+            state = "removed";
+        } else if (member != null && member.getWorkerId() != null) {
+            Worker linked = workers.findById(member.getWorkerId()).orElse(null);
+            if (linked != null && linked.getLeftAt() == null) {
+                state = "active";
+                worker = linked;
+            } else {
+                state = "left";
+            }
+        }
+        Settings prefs = kit.settings();
+        int completed = worker == null ? 0 : (int) tasks.completedAttempts(worker.getId());
+        return new Wire.MembershipView(
+                session.getId(),
+                session.getName(),
+                session.getStatus(),
+                state,
+                worker == null ? null : worker.getId(),
+                worker == null ? null : worker.getDisplayName(),
+                worker != null && worker.isPaused(),
+                prefs.getHeartbeatIntervalS(),
+                prefs.getBenchmarkIters(),
+                worker == null ? null : worker.getBenchmarkMs(),
+                completed
+        );
     }
 
     private void rejectJoin(Session session, String token) {

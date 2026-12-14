@@ -11,6 +11,7 @@ import type {
   JoinInfo,
   JoinResult,
   MemberSession,
+  Membership,
   Participant,
   RecoverAck,
   ResultAck,
@@ -146,6 +147,15 @@ export const api = {
   logout: async (token: string) => {
     await fetch(`${backendOrigin()}/api/accounts/logout`, { method: "POST", headers: { "X-User-Token": token } });
   },
+  me: (token: string) => request<{ id: string; email: string; display_name: string }>("/api/accounts/me", { userToken: token }),
+  membership: (invitationToken: string, userToken: string) =>
+    request<Membership>(`/api/invitations/${encodeURIComponent(invitationToken)}/membership`, { userToken }),
+  reconnect: (sessionId: string, joinToken: string, userToken: string) =>
+    request<JoinResult>(`/api/sessions/${sessionId}/reconnect`, {
+      method: "POST",
+      userToken,
+      body: { token: joinToken },
+    }),
   mySessions: (token: string) =>
     request<MemberSession[]>("/api/accounts/sessions", { userToken: token }),
   createSession: (name: string, description: string, userToken?: string, maxParticipants?: number) =>

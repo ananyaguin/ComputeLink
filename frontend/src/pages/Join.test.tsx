@@ -1,6 +1,7 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "../api";
+import { openSocket } from "../socket";
 import { Join } from "./Join";
 
 vi.mock("../socket", () => ({
@@ -10,6 +11,10 @@ vi.mock("../socket", () => ({
 vi.mock("../offline", () => ({
   drainResults: vi.fn(async () => 0),
   queueResult: vi.fn(async () => undefined),
+  saveCheckpoint: vi.fn(async () => undefined),
+  loadCheckpoint: vi.fn(async () => null),
+  clearCheckpoint: vi.fn(async () => undefined),
+  syncCheckpoint: vi.fn(async () => "none"),
 }));
 
 vi.mock("../api", async () => {
@@ -53,6 +58,28 @@ vi.mock("../api", async () => {
       })),
       capabilities: vi.fn(async () => ({})),
       claim: vi.fn(async () => ({ task: null })),
+      me: vi.fn(async () => ({ id: "user-1", email: "ada@example.com", display_name: "Ada" })),
+      membership: vi.fn(async () => ({
+        session_id: "abc123def456abc123def456abc123de",
+        name: "Lab session",
+        session_status: "created",
+        membership: "none",
+        worker_id: null,
+        display_name: null,
+        paused: false,
+        heartbeat_interval_s: 60,
+        benchmark_iters: 1,
+        benchmark_ms: null,
+        completed_tasks: 0,
+      })),
+      reconnect: vi.fn(async () => ({
+        worker_id: "worker-1",
+        worker_token: "rotated-token",
+        display_name: "Ada",
+        session_status: "created",
+        heartbeat_interval_s: 60,
+        benchmark_iters: 1,
+      })),
       pause: vi.fn(async () => undefined),
       resume: vi.fn(async () => undefined),
       leave: vi.fn(async () => undefined),
@@ -165,13 +192,227 @@ describe("Join invitation", () => {
     expect((screen.getByRole("button", { name: "Join" }) as HTMLButtonElement).disabled).toBe(true);
     fireEvent.click(screen.getByRole("checkbox", { name: /I agree/ }));
     fireEvent.click(screen.getByRole("button", { name: "Join" }));
-    expect(await screen.findByText(/Session is created/)).toBeTruthy();
+    expect(await screen.findByText("Waiting for work.")).toBeTruthy();
     expect(api.join).toHaveBeenCalledWith(
       "abc123def456abc123def456abc123de",
       expect.objectContaining({ token: "invite-token", consent: true, contribution_limit: 1 }),
       "user-token",
     );
-    expect(screen.getByRole("heading", { name: "Lab session" })).toBeTruthy();
-    expect(screen.getByText("Waiting for a task.")).toBeTruthy();
+    expect(screen.getByText("Lab session")).toBeTruthy();
+    expect(screen.getByTestId("contributor-dashboard")).toBeTruthy();
+  });
+});
+
+const sessionId = "abc123def456abc123def456abc123de";
+
+function activeMembership(workerId = "worker-1") {
+  vi.mocked(api.membership).mockResolvedValue({
+    session_id: sessionId,
+    name: "Lab session",
+    session_status: "created",
+    membership: "active",
+    worker_id: workerId,
+    display_name: "Ada",
+    paused: false,
+    heartbeat_interval_s: 60,
+    benchmark_iters: 1,
+    benchmark_ms: 12,
+    completed_tasks: 4,
+  });
+}
+
+function storeAccount() {
+  localStorage.setItem(
+    "computelink-account",
+    JSON.stringify({ id: "user-1", email: "ada@example.com", displayName: "Ada", token: "user-token" }),
+  );
+}
+
+function storeWorker(workerId = "worker-1", workerToken = "worker-token") {
+  const creds = {
+    sessionId,
+    workerId,
+    workerToken,
+    displayName: "Ada",
+    heartbeatIntervalS: 60,
+    benchmarkIters: 1,
+    benchmarkDone: true,
+    benchmarkMs: 12,
+    hardwareConcurrency: 8,
+    deviceMemoryGb: null,
+    browser: "Chrome",
+    deviceType: "mobile",
+  };
+  localStorage.setItem(`swarm-ai-worker:${sessionId}`, JSON.stringify(creds));
+}
+
+describe("Returning contributor", () => {
+  it("opens the dashboard when the account is already a member", async () => {
+    storeAccount();
+    storeWorker();
+    activeMembership();
+    render(<Join sessionId="" token="invite-token" />);
+    expect(await screen.findByTestId("contributor-dashboard")).toBeTruthy();
+    expect(screen.getByText("Waiting for work.")).toBeTruthy();
+    expect(screen.getByText("Verified contributions")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Join" })).toBeNull();
+    expect(api.join).not.toHaveBeenCalled();
+    expect(api.reconnect).not.toHaveBeenCalled();
+    expect(openSocket).toHaveBeenCalledWith(
+      sessionId,
+      { role: "worker", worker_id: "worker-1", worker_token: "worker-token" },
+      expect.any(Function),
+      expect.any(Function),
+    );
+  });
+
+  it("refreshes into the same worker without joining again", async () => {
+    storeAccount();
+    storeWorker();
+    activeMembership();
+    const first = render(<Join sessionId="" token="invite-token" />);
+    expect(await screen.findByTestId("contributor-dashboard")).toBeTruthy();
+    first.unmount();
+    render(<Join sessionId="" token="invite-token" />);
+    expect(await screen.findByTestId("contributor-dashboard")).toBeTruthy();
+    expect(api.join).not.toHaveBeenCalled();
+    expect(localStorage.getItem(`swarm-ai-worker:${sessionId}`)).toContain("worker-1");
+  });
+
+  it("rotates the worker token when the membership is active but this browser has no worker secret", async () => {
+    storeAccount();
+    activeMembership();
+    render(<Join sessionId="" token="invite-token" />);
+    expect(await screen.findByTestId("contributor-dashboard")).toBeTruthy();
+    expect(api.join).not.toHaveBeenCalled();
+    expect(api.reconnect).toHaveBeenCalledWith(sessionId, "invite-token", "user-token");
+    expect(localStorage.getItem(`swarm-ai-worker:${sessionId}`)).toContain("rotated-token");
+    expect(localStorage.getItem(`swarm-ai-worker:${sessionId}`)).toContain("worker-1");
+  });
+
+  it("restores the invitation after login and skips the join form for an existing member", async () => {
+    vi.mocked(api.membership).mockImplementation(async () => {
+      if (!localStorage.getItem("computelink-account")) {
+        return {
+          session_id: sessionId,
+          name: "Lab session",
+          session_status: "created",
+          membership: "none",
+          worker_id: null,
+          display_name: null,
+          paused: false,
+          heartbeat_interval_s: 60,
+          benchmark_iters: 1,
+          benchmark_ms: null,
+          completed_tasks: 0,
+        };
+      }
+      return {
+        session_id: sessionId,
+        name: "Lab session",
+        session_status: "created",
+        membership: "active",
+        worker_id: "worker-1",
+        display_name: "Ada",
+        paused: false,
+        heartbeat_interval_s: 60,
+        benchmark_iters: 1,
+        benchmark_ms: 12,
+        completed_tasks: 1,
+      };
+    });
+    await openInvitation();
+    fireEvent.click(screen.getByRole("button", { name: "Log in" }));
+    fireEvent.change(screen.getByLabelText("Email"), { target: { value: "ada@example.com" } });
+    fireEvent.change(screen.getByLabelText(/Password/), { target: { value: "password1" } });
+    fireEvent.click(screen.getAllByRole("button", { name: "Log in" }).at(-1)!);
+    expect(await screen.findByTestId("contributor-dashboard")).toBeTruthy();
+    expect(api.join).not.toHaveBeenCalled();
+    expect(api.reconnect).toHaveBeenCalled();
+  });
+
+  it("shows the join form after an intentional leave instead of reconnecting", async () => {
+    storeAccount();
+    storeWorker();
+    vi.mocked(api.membership).mockResolvedValue({
+      session_id: sessionId,
+      name: "Lab session",
+      session_status: "created",
+      membership: "left",
+      worker_id: null,
+      display_name: null,
+      paused: false,
+      heartbeat_interval_s: 60,
+      benchmark_iters: 1,
+      benchmark_ms: null,
+      completed_tasks: 0,
+    });
+    render(<Join sessionId="" token="invite-token" />);
+    expect(await screen.findByRole("button", { name: "Join" })).toBeTruthy();
+    expect(api.reconnect).not.toHaveBeenCalled();
+    expect(api.join).not.toHaveBeenCalled();
+    expect(localStorage.getItem(`swarm-ai-worker:${sessionId}`)).toBeNull();
+  });
+
+  it("asks before leaving and does not leave when confirmation is declined", async () => {
+    storeAccount();
+    storeWorker();
+    activeMembership();
+    const confirm = vi.fn(() => false);
+    window.confirm = confirm;
+    render(<Join sessionId="" token="invite-token" />);
+    fireEvent.click(await screen.findByRole("button", { name: "Leave session" }));
+    expect(api.leave).not.toHaveBeenCalled();
+    confirm.mockReturnValue(true);
+    fireEvent.click(screen.getByRole("button", { name: "Leave session" }));
+    await vi.waitFor(() => expect(api.leave).toHaveBeenCalledWith("worker-1", "worker-token"));
+    await vi.waitFor(() => expect(window.location.pathname).toBe("/account"));
+  });
+
+  it("keeps diagnostics collapsed and shows them on request", async () => {
+    storeAccount();
+    storeWorker();
+    activeMembership();
+    render(<Join sessionId="" token="invite-token" />);
+    const details = (await screen.findByText("Advanced Device Diagnostics")).closest("details");
+    expect(details?.open).toBe(false);
+    fireEvent.click(screen.getByText("Advanced Device Diagnostics"));
+    expect(details?.open).toBe(true);
+    expect(screen.getByText("Logical processors")).toBeTruthy();
+    expect(screen.getByText(/not CPU utilisation/)).toBeTruthy();
+  });
+
+  it("shows a temporary disconnect without offering join", async () => {
+    storeAccount();
+    storeWorker();
+    activeMembership();
+    const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+    render(<Join sessionId="" token="invite-token" />);
+    expect((await screen.findByTestId("contributor-status")).textContent).toBe("Temporarily disconnected");
+    expect(screen.queryByRole("button", { name: "Join" })).toBeNull();
+    expect(api.claim).not.toHaveBeenCalled();
+    online.mockRestore();
+  });
+
+  it("drops an expired account back to login without using the worker secret", async () => {
+    storeAccount();
+    storeWorker();
+    vi.mocked(api.me).mockRejectedValueOnce(new ApiError(401, "invalid user token"));
+    render(<Join sessionId="" token="invite-token" />);
+    expect(await screen.findByRole("button", { name: "Create account" })).toBeTruthy();
+    expect(screen.queryByTestId("contributor-dashboard")).toBeNull();
+    expect(api.reconnect).not.toHaveBeenCalled();
+    expect(localStorage.getItem("computelink-account")).toBeNull();
+  });
+
+  it("uses the full width of a small screen without a horizontal page scroll", async () => {
+    storeAccount();
+    storeWorker();
+    activeMembership();
+    render(<Join sessionId="" token="invite-token" />);
+    const main = (await screen.findByTestId("contributor-dashboard")).closest("main");
+    expect(main?.className).toContain("overflow-x-hidden");
+    expect(main?.className).toContain("max-w-3xl");
+    expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(document.documentElement.clientWidth + 1);
   });
 });

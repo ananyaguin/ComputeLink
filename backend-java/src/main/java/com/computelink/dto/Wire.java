@@ -15,6 +15,9 @@ public final class Wire {
     private Wire() {
     }
 
+    public record ReconnectRequest(@NotBlank @Size(min = 10, max = 200) String token) {
+    }
+
     public record JoinRequest(
             @NotBlank @Size(min = 10, max = 200) String token,
             @Size(max = 40) String displayName,
@@ -101,6 +104,21 @@ public final class Wire {
             String sessionStatus,
             double heartbeatIntervalS,
             int benchmarkIters
+    ) {
+    }
+
+    public record MembershipView(
+            String sessionId,
+            String name,
+            String sessionStatus,
+            String membership,
+            String workerId,
+            String displayName,
+            boolean paused,
+            double heartbeatIntervalS,
+            int benchmarkIters,
+            Double benchmarkMs,
+            int completedTasks
     ) {
     }
 

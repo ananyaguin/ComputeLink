@@ -26,12 +26,29 @@ public class WorkerController {
         return workers.invitation(token);
     }
 
+    @GetMapping("/api/invitations/{token}/membership")
+    public Wire.MembershipView membership(
+            @PathVariable String token,
+            @RequestHeader(value = "X-User-Token", required = false) String userToken
+    ) {
+        return workers.membership(token, userToken);
+    }
+
     @GetMapping("/api/sessions/{sessionId}/join-info")
     public Wire.JoinInfo joinInfo(
             @PathVariable String sessionId,
             @RequestHeader(value = "X-Join-Token", required = false) String joinToken
     ) {
         return workers.joinInfo(sessionId, joinToken);
+    }
+
+    @PostMapping("/api/sessions/{sessionId}/reconnect")
+    public Wire.JoinResult reconnect(
+            @PathVariable String sessionId,
+            @RequestHeader(value = "X-User-Token", required = false) String userToken,
+            @Valid @RequestBody Wire.ReconnectRequest request
+    ) {
+        return workers.reconnect(sessionId, request.token(), userToken);
     }
 
     @PostMapping("/api/sessions/{sessionId}/join")

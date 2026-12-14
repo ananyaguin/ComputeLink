@@ -1,10 +1,23 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { ApiError, api } from "../api";
-import { readDevice } from "../device";
+import {
+  CLOSED_PAGE,
+  canClaimWork,
+  connectionLabel,
+  connectionState,
+  headline,
+  headlineLabel,
+  restoreAction,
+  resumeFrom,
+  workState,
+  type Headline,
+} from "../contributor";
+import { readDevice, type DeviceInfo } from "../device";
 import { formatMs, shortId } from "../format";
-import { drainResults, queueResult } from "../offline";
+import { clearCheckpoint, drainResults, loadCheckpoint, queueResult, saveCheckpoint, syncCheckpoint } from "../offline";
 import { Cancelled, runHashChain, runMandelbrot, runSumSquares } from "../runTask";
 import { openSocket, type SocketState } from "../socket";
+import { sessionLabel } from "../status";
 import {
   clearAccount,
   clearTask,
@@ -13,48 +26,70 @@ import {
   loadTask,
   loadWorker,
   loadWorkerPrefs,
-  saveTask,
   saveWorker,
   saveWorkerPrefs,
   type Account,
   type WorkerCreds,
 } from "../storage";
-import type { ClaimedTask, JoinInfo, SessionStatus, WorkerStatus } from "../types";
+import type { ClaimedTask, JoinInfo, JoinResult, Membership, SessionStatus, WorkerStatus } from "../types";
 import { AccountForm } from "./AccountForm";
-import { Button, Field, Mark, Pill, inputClass } from "../ui";
+import { Button, Field, Mark, inputClass } from "../ui";
 
 type Participation = "active" | "paused";
+type Gate = "loading" | "ready" | "removed";
 
 export function Join({ sessionId: routeSessionId, token }: { sessionId: string; token: string }) {
   const [sessionId, setSessionId] = useState(routeSessionId);
   const [info, setInfo] = useState<JoinInfo | null>(null);
   const [infoError, setInfoError] = useState("");
   const [loadingInfo, setLoadingInfo] = useState(true);
+  const [gate, setGate] = useState<Gate>("loading");
   const [name, setName] = useState("");
   const [agreed, setAgreed] = useState(false);
   const [account, setAccount] = useState<Account | null>(() => loadAccount());
   const [contributionLimit, setContributionLimit] = useState(1);
   const [prefs, setPrefs] = useState(loadWorkerPrefs);
   const [joining, setJoining] = useState(false);
-  const [creds, setCreds] = useState<WorkerCreds | null>(() => (routeSessionId ? loadWorker(routeSessionId) : null));
+  const [creds, setCreds] = useState<WorkerCreds | null>(null);
   const [error, setError] = useState("");
   const [activity, setActivity] = useState<string[]>([]);
   const [sessionStatus, setSessionStatus] = useState<SessionStatus>("created");
   const [workerStatus, setWorkerStatus] = useState<WorkerStatus>("online");
   const [participation, setParticipation] = useState<Participation>("active");
   const [socketState, setSocketState] = useState<SocketState>("connecting");
-  const [heartbeatAt, setHeartbeatAt] = useState<string>("");
+  const [heartbeatAt, setHeartbeatAt] = useState("");
+  const [heartbeatReady, setHeartbeatReady] = useState(false);
+  const [heartbeatFailed, setHeartbeatFailed] = useState(false);
+  const [syncing, setSyncing] = useState(false);
+  const [online, setOnline] = useState(() => (typeof navigator === "undefined" ? true : navigator.onLine));
   const [current, setCurrent] = useState<ClaimedTask | null>(null);
   const [fraction, setFraction] = useState(0);
   const [benchmarkMs, setBenchmarkMs] = useState<number | null>(null);
-  const [lastTaskMs, setLastTaskMs] = useState<number | null>(null);
   const [completed, setCompleted] = useState(0);
   const credsRef = useRef(creds);
   credsRef.current = creds;
+  const accountRef = useRef(account);
+  accountRef.current = account;
+  const tokenRef = useRef(token);
+  tokenRef.current = token;
+  const onlineRef = useRef(online);
+  onlineRef.current = online;
   const ctrl = useRef<{ pause: () => Promise<void>; resume: () => Promise<void>; leave: () => Promise<void> } | null>(null);
+  const rotations = useRef(0);
 
   useEffect(() => {
-    document.title = "ComputeLink · Worker";
+    document.title = "ComputeLink · Contributor";
+  }, []);
+
+  useEffect(() => {
+    const up = () => setOnline(true);
+    const down = () => setOnline(false);
+    window.addEventListener("online", up);
+    window.addEventListener("offline", down);
+    return () => {
+      window.removeEventListener("online", up);
+      window.removeEventListener("offline", down);
+    };
   }, []);
 
   useEffect(() => {
@@ -71,11 +106,6 @@ export function Join({ sessionId: routeSessionId, token }: { sessionId: string; 
         setSessionId(next.session_id);
         setInfo(next);
         setSessionStatus(next.status);
-        const saved = loadWorker(next.session_id);
-        if (saved) {
-          setCreds(saved);
-          setBenchmarkMs(saved.benchmarkMs);
-        }
       })
       .catch((caught: unknown) => {
         if (!alive) return;
@@ -90,9 +120,89 @@ export function Join({ sessionId: routeSessionId, token }: { sessionId: string; 
   }, [routeSessionId, token]);
 
   useEffect(() => {
-    const currentCreds = credsRef.current;
-    if (!currentCreds) return;
-    const active = currentCreds;
+    if (!info || !token) return;
+    let alive = true;
+    const userToken = account?.token ?? "";
+    void (async () => {
+      if (!userToken) {
+        if (alive) setGate("ready");
+        return;
+      }
+      try {
+        await api.me(userToken);
+      } catch (caught) {
+        if (caught instanceof ApiError && caught.status === 401) {
+          clearAccount();
+          if (alive) {
+            setAccount(null);
+            setGate("ready");
+          }
+          return;
+        }
+      }
+      if (!alive) return;
+      try {
+        const membership = await api.membership(token, userToken);
+        if (!alive) return;
+        const saved = loadWorker(info.session_id);
+        const action = restoreAction({
+          membership: membership.membership,
+          workerId: membership.worker_id,
+          storedWorkerId: saved?.workerId ?? null,
+        });
+        if (action === "removed") {
+          clearWorker(info.session_id);
+          setCreds(null);
+          setGate("removed");
+          return;
+        }
+        if (action === "join") {
+          clearWorker(info.session_id);
+          setCreds(null);
+          setGate("ready");
+          return;
+        }
+        if (action === "dashboard" && saved) {
+          setBenchmarkMs(saved.benchmarkMs);
+          setCompleted(membership.completed_tasks);
+          setWorkerStatus(membership.paused ? "paused" : "online");
+          setParticipation(membership.paused ? "paused" : "active");
+          setCreds(saved);
+          setGate("ready");
+          return;
+        }
+        if (credsRef.current?.workerId === membership.worker_id && credsRef.current.workerToken) {
+          setGate("ready");
+          return;
+        }
+        const joined = await api.reconnect(info.session_id, token, userToken);
+        if (!alive) return;
+        const next = workerCreds(info.session_id, joined, readDevice(), membership);
+        saveWorker(next);
+        setBenchmarkMs(membership.benchmark_ms);
+        setCompleted(membership.completed_tasks);
+        setWorkerStatus(membership.paused ? "paused" : "online");
+        setParticipation(membership.paused ? "paused" : "active");
+        setCreds(next);
+        setGate("ready");
+      } catch (caught) {
+        if (!alive) return;
+        if (caught instanceof ApiError && caught.status === 401) {
+          clearAccount();
+          setAccount(null);
+        }
+        setGate("ready");
+        setError(caught instanceof Error ? caught.message : "Could not restore this session.");
+      }
+    })();
+    return () => {
+      alive = false;
+    };
+  }, [info, account?.token, token]);
+
+  useEffect(() => {
+    if (!account || !creds) return;
+    const active = creds;
     let alive = true;
     const state = {
       paused: false,
@@ -106,7 +216,61 @@ export function Join({ sessionId: routeSessionId, token }: { sessionId: string; 
 
     const push = (line: string) => {
       if (!alive) return;
-      setActivity((prev) => [line, ...prev].slice(0, 12));
+      setActivity((prev) => [line, ...prev].slice(0, 8));
+    };
+
+    const forgetWorker = () => {
+      clearWorker(active.sessionId);
+      clearTask(active.workerId);
+      void clearCheckpoint(active.workerId);
+      if (!alive) return;
+      setCreds(null);
+    };
+
+    const recoverAuth = async () => {
+      if (rotations.current >= 1) return false;
+      rotations.current += 1;
+      const user = accountRef.current;
+      const invite = tokenRef.current;
+      if (!user || !invite) return false;
+      try {
+        const membership = await api.membership(invite, user.token);
+        if (membership.membership !== "active" || membership.worker_id !== active.workerId) return false;
+        const joined = await api.reconnect(active.sessionId, invite, user.token);
+        const next: WorkerCreds = {
+          ...active,
+          workerToken: joined.worker_token,
+          displayName: joined.display_name,
+          heartbeatIntervalS: joined.heartbeat_interval_s,
+        };
+        saveWorker(next);
+        if (alive) setCreds(next);
+        return true;
+      } catch {
+        return false;
+      }
+    };
+
+    const rejectWorker = async (caught: unknown) => {
+      if (!(caught instanceof ApiError)) return false;
+      const left = caught.status === 409 && /left the session/i.test(caught.message);
+      if (caught.status !== 401 && !left) return false;
+      if (caught.status === 401 && (await recoverAuth())) return true;
+      forgetWorker();
+      if (alive) setError(caught.message);
+      return true;
+    };
+
+    const synchronise = async () => {
+      if (!alive) return 0;
+      setSyncing(true);
+      try {
+        const sent = await drainResults();
+        await syncCheckpoint(active.workerId, active.workerToken);
+        return sent;
+      } finally {
+        if (alive) setSyncing(false);
+      }
     };
 
     const beat = async () => {
@@ -120,6 +284,8 @@ export function Join({ sessionId: routeSessionId, token }: { sessionId: string; 
       setWorkerStatus(pulse.status);
       setParticipation(pulse.status === "paused" ? "paused" : "active");
       setHeartbeatAt(new Date().toLocaleTimeString());
+      setHeartbeatReady(true);
+      setHeartbeatFailed(false);
       return pulse.heartbeat_interval_s;
     };
 
@@ -132,31 +298,41 @@ export function Join({ sessionId: routeSessionId, token }: { sessionId: string; 
         throw new Error("Stopped. This page only runs the built-in hash chain, sum of squares, and Mandelbrot tiles.");
       }
       state.held.push(task);
-      saveTask(active.workerId, task);
+      await saveCheckpoint(active.workerId, task);
       if (alive) {
         setCurrent(task);
-        setFraction(0);
+        setFraction(task.checkpoint_step ? Math.min(1, (task.checkpoint_step - task.start) / Math.max(1, task.end - task.start)) : 0);
       }
+      let finished = false;
       try {
-        await api.progress(task, active.workerId, active.workerToken, 0);
+        if (onlineRef.current) {
+          await api.progress(task, active.workerId, active.workerToken, 0);
+        }
         let lastProgress = 0;
+        let cancelTask: () => void = () => undefined;
         const onProgress = (nextFraction: number) => {
           if (!alive) return;
           setFraction(nextFraction);
+          if (!onlineRef.current) return;
           const mark = Date.now();
           if (mark - lastProgress < 3000) return;
           lastProgress = mark;
           void api.progress(task, active.workerId, active.workerToken, nextFraction).catch((caught: unknown) => {
-            if (caught instanceof ApiError && caught.status === 409) handle.cancel();
+            if (caught instanceof ApiError && caught.status === 409) {
+              finished = true;
+              cancelTask();
+            }
           });
         };
         const onCheckpoint = (step: number, sum: number) => {
           const next = { ...task, checkpoint_step: step, checkpoint_sum: sum };
-          saveTask(active.workerId, next);
-          if (navigator.onLine) {
-            void api.checkpoint(task, active.workerId, active.workerToken, step, sum).catch(() => undefined);
-          }
+          task.checkpoint_step = step;
+          task.checkpoint_sum = sum;
+          void saveCheckpoint(active.workerId, next);
+          if (!onlineRef.current) return;
+          void api.checkpoint(task, active.workerId, active.workerToken, step, sum).catch(() => undefined);
         };
+        const resume = resumeFrom(task);
         const handle =
           task.kind === "mandelbrot"
             ? runMandelbrot(task, onProgress)
@@ -167,24 +343,18 @@ export function Join({ sessionId: routeSessionId, token }: { sessionId: string; 
                     start: task.start,
                     end: task.end,
                     seed: task.seed,
-                    checkpoint_step: task.checkpoint_step,
-                    checkpoint_sum: task.checkpoint_sum,
+                    checkpoint_step: resume?.step,
+                    checkpoint_sum: resume?.sum,
                   },
                   onProgress,
                   onCheckpoint,
                 );
+        cancelTask = handle.cancel;
         state.cancels.push(handle.cancel);
         const result = await handle.promise;
         let ack: { valid: boolean; reason: string };
         try {
-          ack = await api.result(
-            task,
-            active.workerId,
-            active.workerToken,
-            result.value,
-            result.elapsed_ms,
-            result.pixels,
-          );
+          ack = await api.result(task, active.workerId, active.workerToken, result.value, result.elapsed_ms, result.pixels);
         } catch (caught) {
           if (!(caught instanceof ApiError) || caught.status === 0) {
             await queueResult({
@@ -195,23 +365,32 @@ export function Join({ sessionId: routeSessionId, token }: { sessionId: string; 
               value: result.value,
               elapsedMs: result.elapsed_ms,
             });
-            push("Saved the result on this browser. It will be sent when the coordinator is reachable.");
+            push("Saved a finished result on this device. It will be sent when the connection returns.");
+            finished = true;
+            return;
+          }
+          if (caught.status === 409 || caught.status === 401) {
+            finished = true;
             return;
           }
           throw caught;
         }
+        finished = true;
         if (!alive) return;
-        setLastTaskMs(result.elapsed_ms);
         const engine = "engine" in result && result.engine === "webgpu" ? " WebGPU matched the CPU sum." : "";
         push(
           ack.valid
             ? `Finished ${shortId(task.task_id)} in ${formatMs(result.elapsed_ms)}.${engine}`
             : `Result rejected: ${ack.reason}`,
         );
+      } catch (caught) {
+        if (caught instanceof ApiError && (caught.status === 409 || caught.status === 401)) finished = true;
+        throw caught;
       } finally {
         state.held = state.held.filter((item) => item.task_id !== task.task_id);
-        if (state.held.length === 0) {
+        if (finished && state.held.length === 0) {
           clearTask(active.workerId);
+          await clearCheckpoint(active.workerId);
           if (alive) setCurrent(null);
         }
       }
@@ -227,10 +406,21 @@ export function Join({ sessionId: routeSessionId, token }: { sessionId: string; 
     };
 
     const pump = async () => {
-      if (!alive || state.paused || state.benchmarking || state.sessionStatus !== "active") return;
-      if (!navigator.onLine) return;
-      if (document.hidden && !loadWorkerPrefs().background) return;
-      if (state.inflight >= state.maxInflight) return;
+      const prefsNow = loadWorkerPrefs();
+      if (
+        !alive ||
+        !canClaimWork({
+          online: onlineRef.current,
+          paused: state.paused,
+          hidden: document.hidden,
+          allowBackground: prefsNow.background,
+          sessionActive: state.sessionStatus === "active",
+          benchmarking: state.benchmarking,
+          atCapacity: state.inflight >= state.maxInflight,
+        })
+      ) {
+        return;
+      }
       state.inflight += 1;
       try {
         const claimed = await api.claim(active.sessionId, active.workerId, active.workerToken);
@@ -239,12 +429,11 @@ export function Join({ sessionId: routeSessionId, token }: { sessionId: string; 
           return;
         }
         const claimedTask = claimed.task;
+        const resumed = resumeFrom(claimedTask);
         push(
           claimedTask.kind === "mandelbrot"
-            ? `Claimed tile ${claimedTask.tile ?? claimedTask.start} (${claimedTask.x0 ?? "?"},${claimedTask.y0 ?? "?"}).`
-            : claimedTask.kind === "sum_squares"
-              ? `Claimed sum of squares ${claimedTask.start.toLocaleString()}–${claimedTask.end.toLocaleString()}${claimedTask.checkpoint_step ? " from a checkpoint" : ""}.`
-              : `Claimed ${claimedTask.start.toLocaleString()}–${claimedTask.end.toLocaleString()}${claimedTask.checkpoint_step ? " from a checkpoint" : ""}.`,
+            ? `Claimed tile ${claimedTask.tile ?? claimedTask.start}. A dropped connection restarts this tile.`
+            : `Claimed ${claimedTask.start.toLocaleString()}–${claimedTask.end.toLocaleString()}${resumed ? " from a checkpoint" : ""}.`,
         );
         void execute(claimedTask)
           .catch(fail)
@@ -253,18 +442,14 @@ export function Join({ sessionId: routeSessionId, token }: { sessionId: string; 
           });
       } catch (caught) {
         state.inflight -= 1;
+        if (await rejectWorker(caught)) return;
         fail(caught);
       }
     };
 
     const boot = async () => {
-      void drainResults().then((sent) => {
+      void synchronise().then((sent) => {
         if (alive && sent > 0) push(`Sent ${sent} result${sent === 1 ? "" : "s"} saved while offline.`);
-      });
-      window.addEventListener("online", () => {
-        void drainResults().then((sent) => {
-          if (alive && sent > 0) push(`Sent ${sent} result${sent === 1 ? "" : "s"} saved while offline.`);
-        });
       });
       try {
         await beat();
@@ -273,10 +458,7 @@ export function Join({ sessionId: routeSessionId, token }: { sessionId: string; 
           state.benchmarking = true;
           push(`Running benchmark, ${active.benchmarkIters.toLocaleString()} steps.`);
           try {
-            const sample = await runHashChain(
-              { start: 0, end: active.benchmarkIters, seed: 1 },
-              () => undefined,
-            );
+            const sample = await runHashChain({ start: 0, end: active.benchmarkIters, seed: 1 }, () => undefined);
             state.cancels.push(sample.cancel);
             const result = await sample.promise;
             await api.capabilities(active.workerId, active.workerToken, {
@@ -296,7 +478,15 @@ export function Join({ sessionId: routeSessionId, token }: { sessionId: string; 
           }
         }
         if (!alive) return;
-        const savedTask = loadTask(active.workerId);
+        let savedTask = await loadCheckpoint(active.workerId);
+        if (!savedTask) {
+          const legacy = loadTask(active.workerId);
+          if (legacy) {
+            savedTask = legacy;
+            await saveCheckpoint(active.workerId, legacy);
+            clearTask(active.workerId);
+          }
+        }
         if (savedTask) {
           state.inflight += 1;
           try {
@@ -308,16 +498,11 @@ export function Join({ sessionId: routeSessionId, token }: { sessionId: string; 
         await pump();
       } catch (caught) {
         if (!alive || caught instanceof Cancelled) return;
-        if (caught instanceof ApiError && (caught.status === 401 || caught.status === 409)) {
-          clearWorker(active.sessionId);
-          clearTask(active.workerId);
-          if (alive) {
-            setCreds(null);
-            setError(caught.message);
-          }
-          return;
+        if (await rejectWorker(caught)) return;
+        if (alive) {
+          setHeartbeatFailed(true);
+          setError(caught instanceof Error ? caught.message : "Could not start computing.");
         }
-        if (alive) setError(caught instanceof Error ? caught.message : "Could not start computing.");
       }
     };
 
@@ -331,20 +516,23 @@ export function Join({ sessionId: routeSessionId, token }: { sessionId: string; 
             delay = Math.max(1000, interval * 1000);
             if (state.sessionStatus === "active") void pump();
           } catch (caught) {
-            if (caught instanceof ApiError && (caught.status === 401 || caught.status === 409)) {
-              clearWorker(active.sessionId);
-              if (alive) {
-                setCreds(null);
-                setError(caught.message);
-              }
-              return;
+            if (await rejectWorker(caught)) return;
+            if (alive) {
+              setHeartbeatFailed(true);
+              setHeartbeatAt("unavailable");
             }
-            if (alive) setHeartbeatAt("failed");
           }
           if (alive) loop();
         })();
       }, delay);
     };
+
+    const onOnline = () => {
+      void synchronise().then((sent) => {
+        if (alive && sent > 0) push(`Sent ${sent} result${sent === 1 ? "" : "s"} saved while offline.`);
+      });
+    };
+    window.addEventListener("online", onOnline);
 
     const poll = window.setInterval(() => void pump(), 2000);
     const disconnect = openSocket(
@@ -357,9 +545,7 @@ export function Join({ sessionId: routeSessionId, token }: { sessionId: string; 
         if (!alive) return;
         setSocketState(next);
         if (next === "unauthorized") {
-          clearWorker(active.sessionId);
-          setCreds(null);
-          setError("The worker token was rejected.");
+          void rejectWorker(new ApiError(401, "The worker token was rejected."));
         }
       },
     );
@@ -371,6 +557,7 @@ export function Join({ sessionId: routeSessionId, token }: { sessionId: string; 
         state.cancels = [];
         await api.pause(active.workerId, active.workerToken);
         clearTask(active.workerId);
+        await clearCheckpoint(active.workerId);
         if (!alive) return;
         setParticipation("paused");
         setWorkerStatus("paused");
@@ -392,10 +579,9 @@ export function Join({ sessionId: routeSessionId, token }: { sessionId: string; 
         state.cancels = [];
         await api.leave(active.workerId, active.workerToken);
         clearTask(active.workerId);
+        await clearCheckpoint(active.workerId);
         clearWorker(active.sessionId);
-        if (!alive) return;
-        setCreds(null);
-        push("Left the session.");
+        window.location.assign("/account");
       },
     };
 
@@ -404,16 +590,13 @@ export function Join({ sessionId: routeSessionId, token }: { sessionId: string; 
     return () => {
       alive = false;
       state.cancels.forEach((cancel) => cancel());
-      for (const held of state.held) {
-        clearTask(active.workerId);
-        void api.release(held, active.workerId, active.workerToken).catch(() => undefined);
-      }
       window.clearTimeout(timer);
       window.clearInterval(poll);
+      window.removeEventListener("online", onOnline);
       disconnect();
       ctrl.current = null;
     };
-  }, [creds?.workerId]);
+  }, [account?.token, creds?.workerId, creds?.workerToken]);
 
   async function join() {
     if (!account) {
@@ -437,279 +620,445 @@ export function Join({ sessionId: routeSessionId, token }: { sessionId: string; 
           contribution_limit: contributionLimit,
           ...device,
         },
-        account?.token,
+        account.token,
       );
-      const next: WorkerCreds = {
-        sessionId,
-        workerId: joined.worker_id,
-        workerToken: joined.worker_token,
-        displayName: joined.display_name,
-        heartbeatIntervalS: joined.heartbeat_interval_s,
-        benchmarkIters: joined.benchmark_iters,
-        benchmarkDone: false,
-        benchmarkMs: null,
-        hardwareConcurrency: device.hardware_concurrency,
-        deviceMemoryGb: device.device_memory_gb,
-        browser: device.browser,
-        deviceType: device.device_type,
-      };
+      const next = workerCreds(sessionId, joined, device, null);
       saveWorker(next);
       setSessionStatus(joined.session_status);
       setCreds(next);
     } catch (caught) {
+      if (caught instanceof ApiError && caught.status === 409 && /already a participant/i.test(caught.message)) {
+        try {
+          const joined = await api.reconnect(sessionId, token, account.token);
+          const next = workerCreds(sessionId, joined, readDevice(), null);
+          next.benchmarkDone = true;
+          saveWorker(next);
+          setSessionStatus(joined.session_status);
+          setCreds(next);
+          return;
+        } catch (again) {
+          setError(again instanceof Error ? again.message : "Could not restore this session.");
+          return;
+        }
+      }
       setError(caught instanceof Error ? caught.message : "Could not join.");
     } finally {
       setJoining(false);
     }
   }
 
-  if (!creds) {
+  if (account && creds) {
+    const connection = connectionState({
+      online,
+      syncing,
+      workerStatus,
+      socket: socketState,
+      heartbeatReady,
+      heartbeatFailed,
+    });
+    const status = headline(workState(workerStatus, current != null), connection);
+    const device = readDevice();
     return (
-      <Shell>
-        {loadingInfo ? <p className="mt-6 text-sm">Checking the invitation…</p> : null}
-        {infoError ? (
-          <p role="alert" className="mt-6 text-sm text-bad">
-            {infoError}
-          </p>
-        ) : null}
-        {info ? (
-          <div className="mt-4 space-y-4">
-            <div>
-              <p className="text-xs uppercase tracking-wide text-muted">Worker</p>
-              <h2 className="mt-1 text-lg font-semibold">{info.name}</h2>
-              <p className="mt-1 font-mono text-xs text-muted">{shortId(info.session_id)}</p>
-              <div className="mt-2">
-                <Pill value={info.status} />
-              </div>
-            </div>
-            <p className="text-sm leading-6 text-muted">
-              Join this session to help process supported computing tasks using your browser. Your browser performs the assigned work locally. You can pause or leave at any time.
-            </p>
-            <DeviceHints />
-            <details className="text-sm text-muted">
-              <summary className="cursor-pointer text-text">Technical details</summary>
-              <ul className="mt-2 list-disc space-y-1 pl-4">
-                <li>Supported work is a hash chain, a Mandelbrot tile, or a sum of squares. The coordinator checks each result.</li>
-                <li>CPU use is only while this page is open. Closing the browser stops the work.</li>
-                <li>Memory figures are a browser hint, not free RAM, and are not pooled with other devices.</li>
-                <li>WebGPU is used only for a small sum of squares when it matches the CPU result.</li>
-                <li>A checkpoint can resume a hash chain or a sum of squares. A Mandelbrot tile starts over.</li>
-                <li>Offline mode does not receive new tasks. A finished result can be sent after reconnect.</li>
-              </ul>
-            </details>
-            {account ? (
-              <p className="text-sm">Signed in as {account.displayName} · {account.email}</p>
-            ) : (
-              <AccountForm onReady={setAccount} />
-            )}
-            <form
-              className="space-y-3"
-              onSubmit={(event) => {
-                event.preventDefault();
-                void join();
-              }}
-            >
-              <Field label="Name shown to the owner" hint="Optional.">
-                <input className={inputClass} value={name} maxLength={40} onChange={(event) => setName(event.target.value)} />
-              </Field>
-              <Field label="Concurrent tasks">
-                <select
-                  className={inputClass}
-                  value={contributionLimit}
-                  onChange={(event) => setContributionLimit(Number(event.target.value))}
-                >
-                  <option value={1}>1</option>
-                  <option value={2}>2</option>
-                  <option value={3}>3</option>
-                  <option value={4}>4</option>
-                </select>
-              </Field>
-              <label className="flex items-start gap-2 text-sm">
-                <input className="mt-1" type="checkbox" checked={agreed} onChange={(event) => setAgreed(event.target.checked)} />
-                <span>I agree to let this browser work on tasks for this session.</span>
-              </label>
-              <Button type="submit" disabled={!agreed || joining || !account}>
-                {joining ? "Joining…" : "Join"}
-              </Button>
-            </form>
-            {error ? (
-              <p role="alert" className="text-sm text-bad">
-                {error}
-              </p>
-            ) : null}
-          </div>
-        ) : null}
+      <Shell wide>
+        <ContributorDashboard
+          contributor={creds.displayName}
+          email={account.email}
+          sessionName={info?.name ?? `Session ${shortId(sessionId)}`}
+          sessionStatus={sessionStatus}
+          status={status}
+          connection={connectionLabel(connection)}
+          online={online}
+          current={current}
+          fraction={fraction}
+          completed={completed}
+          activity={activity}
+          prefs={prefs}
+          participation={participation}
+          error={error}
+          heartbeatAt={heartbeatAt}
+          benchmarkMs={benchmarkMs}
+          device={device}
+          creds={creds}
+          onLogout={() => {
+            const userToken = account.token;
+            void api.logout(userToken).finally(() => {
+              clearAccount();
+              setAccount(null);
+              setCreds(null);
+            });
+          }}
+          onPrefs={(next) => {
+            saveWorkerPrefs(next);
+            setPrefs(next);
+            if (next.gpu !== prefs.gpu) {
+              void api
+                .capabilities(creds.workerId, creds.workerToken, { gpu_available: next.gpu && "gpu" in navigator })
+                .catch(() => undefined);
+            }
+          }}
+          onPause={() => void ctrl.current?.pause()}
+          onResume={() => void ctrl.current?.resume()}
+          onLeave={() => {
+            if (window.confirm("Leave this session? You will stop computing. Opening this invitation again will ask you to join before you can participate.")) {
+              void ctrl.current?.leave();
+            }
+          }}
+        />
       </Shell>
     );
   }
 
-  const socketCopy =
-    socketState === "open" ? "WebSocket open" : socketState === "connecting" ? "WebSocket connecting" : socketState === "closed" ? "WebSocket reconnecting" : "WebSocket rejected";
-
   return (
     <Shell>
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <p className="text-sm text-muted">Worker · {creds.displayName}</p>
-        <Pill value={workerStatus} />
-      </div>
-      <h2 className="mt-2 text-lg font-semibold">{info?.name ?? `Session ${shortId(sessionId)}`}</h2>
-      <p className="mt-1 text-sm text-muted">
-        Session is {sessionStatus}. {socketCopy}. Last heartbeat {heartbeatAt || "pending"}.
-      </p>
-      {sessionStatus === "created" ? (
-        <p className="mt-3 text-sm">The master has not started the session. You can stay joined. Work begins when it is active.</p>
+      {loadingInfo || (info && gate === "loading") ? <p className="mt-6 text-sm">Checking the invitation…</p> : null}
+      {infoError ? (
+        <p role="alert" className="mt-6 text-sm text-bad">
+          {infoError}
+        </p>
       ) : null}
-      {sessionStatus === "paused" ? (
-        <p className="mt-3 text-sm">The session is paused. This page will not claim new tasks. Saved results stay saved.</p>
+      {gate === "removed" ? (
+        <p role="alert" className="mt-6 text-sm text-bad">
+          You were removed from this session.
+        </p>
       ) : null}
-      {sessionStatus === "completed" ? (
-        <p className="mt-3 text-sm">The session is completed. Saved results stay saved.</p>
-      ) : null}
-      {sessionStatus === "stopped" ? (
-        <p className="mt-3 text-sm">The session is stopped. This page will not claim new tasks.</p>
-      ) : null}
-      {account ? (
-        <p className="mt-2 flex flex-wrap items-center gap-3 text-sm text-muted">
-          <span>
-            {account.displayName} · {account.email}
-          </span>
-          <button
-            type="button"
-            className="underline"
-            onClick={() => {
-              const userToken = account.token;
-              void api.logout(userToken).finally(() => {
-                clearAccount();
-                setAccount(null);
-              });
+      {info && gate === "ready" ? (
+        <div className="mt-4 space-y-4">
+          <div>
+            <p className="text-sm text-muted">Contributor invitation</p>
+            <h2 className="mt-1 text-xl font-semibold break-words">{info.name}</h2>
+            <p className="mt-1 text-sm text-muted">Session is {info.status}.</p>
+          </div>
+          <p className="text-sm leading-6 text-muted">
+            Join this session to help process supported computing tasks using your browser. Your browser performs the assigned work locally. You can pause or leave at any time.
+          </p>
+          <DeviceHints />
+          {account ? (
+            <p className="text-sm">Signed in as {account.displayName} · {account.email}</p>
+          ) : (
+            <AccountForm onReady={setAccount} />
+          )}
+          <form
+            className="space-y-3"
+            onSubmit={(event) => {
+              event.preventDefault();
+              void join();
             }}
           >
-            Log out
-          </button>
-        </p>
-      ) : null}
-      <p className="mt-2 text-sm text-muted">
-        {typeof navigator !== "undefined" && navigator.onLine ? "Online. New tasks come from the coordinator." : "Offline. This page will not ask for new tasks. A result already started can be saved here and sent after reconnect. Closing the browser stops the work."}
-      </p>
-      <dl className="mt-4 grid grid-cols-2 gap-3 text-sm">
-        <Stat label="Logical processors" value={creds.hardwareConcurrency == null ? "not reported" : String(creds.hardwareConcurrency)} />
-        {creds.deviceMemoryGb == null ? null : <Stat label="Device memory hint" value={`${creds.deviceMemoryGb} GB`} />}
-        <Stat label="WebGPU" value={"gpu" in navigator ? "Available in this browser" : "Not available"} />
-        <Stat label="Browser" value={creds.browser} />
-        <Stat label="Device type" value={`${creds.deviceType}, inferred from the user agent`} />
-        <Stat label="Benchmark" value={benchmarkMs == null ? "running or not stored" : formatMs(benchmarkMs)} />
-        <Stat label="Last task" value={formatMs(lastTaskMs)} />
-        <Stat label="Completed tasks" value={String(completed)} />
-        <Stat label="Contribution" value={`${completed} verified task${completed === 1 ? "" : "s"}`} />
-        <Stat label="Consent" value="Given before this browser started computing" />
-        <Stat label="Task limit" value={String(contributionLimit)} />
-        <Stat label="GPU attempt" value={prefs.gpu ? "Allowed, CPU if it does not match" : "Off"} />
-        <Stat label="Background" value={prefs.background ? "May claim while this tab is hidden" : "No new tasks while this tab is hidden"} />
-        <Stat label="Connection" value={socketCopy} />
-      </dl>
-      <p className="mt-2 text-xs text-muted">
-        These figures are what the browser reports or what this page measured. They are not CPU utilization or free RAM.
-      </p>
-      <section className="mt-4 rounded-xl border border-line bg-ink p-3">
-        {current ? (
-          <>
-            <p className="text-sm">
-              {current.kind.replaceAll("_", " ")} · Task {shortId(current.task_id)} · {fraction > 0 ? "Calculating" : "Assigned"} ·{" "}
-              {current.kind === "mandelbrot"
-                ? `tile ${current.x0 ?? 0},${current.y0 ?? 0} · ${Math.max(0, (current.x1 ?? 0) - (current.x0 ?? 0))}×${Math.max(0, (current.y1 ?? 0) - (current.y0 ?? 0))}`
-                : `steps ${current.start.toLocaleString()}–${current.end.toLocaleString()}`}
+            <Field label="Name shown to the owner" hint="Optional.">
+              <input className={`${inputClass} text-base sm:text-sm`} value={name} maxLength={40} onChange={(event) => setName(event.target.value)} />
+            </Field>
+            <Field label="Concurrent tasks">
+              <select
+                className={`${inputClass} text-base sm:text-sm`}
+                value={contributionLimit}
+                onChange={(event) => setContributionLimit(Number(event.target.value))}
+              >
+                <option value={1}>1</option>
+                <option value={2}>2</option>
+                <option value={3}>3</option>
+                <option value={4}>4</option>
+              </select>
+            </Field>
+            <label className="flex items-start gap-2 text-sm leading-6">
+              <input className="mt-1" type="checkbox" checked={agreed} onChange={(event) => setAgreed(event.target.checked)} />
+              <span>I agree to let this browser work on tasks for this session.</span>
+            </label>
+            <Button type="submit" className="min-h-11 w-full sm:w-auto" disabled={!agreed || joining || !account}>
+              {joining ? "Joining…" : "Join"}
+            </Button>
+          </form>
+          {error ? (
+            <p role="alert" className="text-sm text-bad">
+              {error}
             </p>
-            <div className="mt-2 h-2 rounded-full bg-panel">
-              <div className="h-1.5 rounded-full bg-accent" style={{ width: `${Math.round(fraction * 100)}%` }} />
-            </div>
-            <p className="mt-2 text-xs text-muted">
-              {current.checkpoint_step == null ? "No checkpoint on this task." : `Checkpoint saved at step ${current.checkpoint_step}.`}
-            </p>
-          </>
-        ) : (
-          <p className="text-sm text-muted">{participation === "paused" ? "Computing is paused." : "Waiting for a task."}</p>
-        )}
-      </section>
-      {error ? (
-        <p role="alert" className="mt-3 text-sm text-bad">
-          {error}
-        </p>
-      ) : null}
-      <div className="mt-4 space-y-2 text-sm">
-        <label className="flex items-center gap-2">
-          <input
-            type="checkbox"
-            checked={prefs.gpu}
-            onChange={(event) => {
-              const next = { ...prefs, gpu: event.target.checked };
-              saveWorkerPrefs(next);
-              setPrefs(next);
-              if (creds) {
-                void api.capabilities(creds.workerId, creds.workerToken, {
-                  gpu_available: next.gpu && "gpu" in navigator,
-                }).catch(() => undefined);
-              }
-            }}
-          />
-          Allow a WebGPU attempt on small sum-of-squares tasks
-        </label>
-        <label className="flex items-center gap-2">
-          <input
-            type="checkbox"
-            checked={prefs.background}
-            onChange={(event) => {
-              const next = { ...prefs, background: event.target.checked };
-              saveWorkerPrefs(next);
-              setPrefs(next);
-            }}
-          />
-          Keep claiming tasks while this tab is in the background
-        </label>
-      </div>
-      <div className="mt-4 flex flex-col gap-2 sm:flex-row">
-        {participation === "paused" ? (
-          <Button className="flex-1" onClick={() => void ctrl.current?.resume()}>
-            Resume computing
-          </Button>
-        ) : (
-          <Button tone="warn" className="flex-1" onClick={() => void ctrl.current?.pause()}>
-            Pause computing
-          </Button>
-        )}
-        <Button
-          tone="ghost"
-          className="flex-1"
-          onClick={() => {
-            if (window.confirm("Leave this session? This browser will stop computing.")) {
-              void ctrl.current?.leave();
-            }
-          }}
-        >
-          Leave session
-        </Button>
-      </div>
-      {activity.length > 0 ? (
-        <ul className="mt-4 space-y-1 text-sm text-muted">
-          {activity.map((line, index) => (
-            <li key={`${line}-${index}`}>{line}</li>
-          ))}
-        </ul>
+          ) : null}
+        </div>
       ) : null}
     </Shell>
   );
 }
 
-function Shell({ children }: { children: ReactNode }) {
+function workerCreds(sessionId: string, joined: JoinResult, device: DeviceInfo, membership: Membership | null): WorkerCreds {
+  return {
+    sessionId,
+    workerId: joined.worker_id,
+    workerToken: joined.worker_token,
+    displayName: joined.display_name,
+    heartbeatIntervalS: joined.heartbeat_interval_s,
+    benchmarkIters: joined.benchmark_iters,
+    benchmarkDone: membership?.benchmark_ms != null,
+    benchmarkMs: membership?.benchmark_ms ?? null,
+    hardwareConcurrency: device.hardware_concurrency,
+    deviceMemoryGb: device.device_memory_gb,
+    browser: device.browser,
+    deviceType: device.device_type,
+  };
+}
+
+function ContributorDashboard({
+  contributor,
+  email,
+  sessionName,
+  sessionStatus,
+  status,
+  connection,
+  online,
+  current,
+  fraction,
+  completed,
+  activity,
+  prefs,
+  participation,
+  error,
+  heartbeatAt,
+  benchmarkMs,
+  device,
+  creds,
+  onLogout,
+  onPrefs,
+  onPause,
+  onResume,
+  onLeave,
+}: {
+  contributor: string;
+  email: string;
+  sessionName: string;
+  sessionStatus: SessionStatus;
+  status: Headline;
+  connection: string;
+  online: boolean;
+  current: ClaimedTask | null;
+  fraction: number;
+  completed: number;
+  activity: string[];
+  prefs: { gpu: boolean; background: boolean };
+  participation: Participation;
+  error: string;
+  heartbeatAt: string;
+  benchmarkMs: number | null;
+  device: DeviceInfo;
+  creds: WorkerCreds;
+  onLogout: () => void;
+  onPrefs: (next: { gpu: boolean; background: boolean }) => void;
+  onPause: () => void;
+  onResume: () => void;
+  onLeave: () => void;
+}) {
+  const percent = Math.max(0, Math.min(100, Math.round(fraction * 100)));
   return (
-    <main className="mx-auto min-h-screen max-w-lg px-4 py-8">
-      <div className="mb-6 flex items-center gap-3">
+    <div data-testid="contributor-dashboard" className="grid min-w-0 gap-4">
+      <section className="min-w-0 rounded-2xl border border-line bg-card/90 p-4 sm:p-5">
+        <p className="text-sm text-muted">Contributor</p>
+        <h2 className="mt-1 text-2xl font-semibold tracking-tight break-words">{contributor}</h2>
+        <p className="mt-1 text-lg break-words">{sessionName}</p>
+        <div className="mt-3 flex flex-wrap items-center gap-2">
+          <span data-testid="contributor-status" className={`inline-flex items-center rounded-full px-2.5 py-1 text-sm font-medium ${statusTone(status)}`}>
+            {headlineLabel(status)}
+          </span>
+          <span className="text-sm text-muted">Connection · {connection}</span>
+          <span className="text-sm text-muted">Session · {sessionLabel(sessionStatus)}</span>
+        </div>
+        <p className="mt-3 text-sm leading-6 text-muted">{sessionNote(sessionStatus)}</p>
+        <p className="mt-2 text-sm text-muted">
+          {email}
+          <button type="button" className="ml-3 underline" onClick={onLogout}>
+            Log out
+          </button>
+        </p>
+      </section>
+
+      <section className="min-w-0 rounded-2xl border border-line bg-card/90 p-4 sm:p-5">
+        <h3 className="text-sm font-semibold">Current work</h3>
+        {current ? (
+          <>
+            <p className="mt-2 text-base break-words">{taskTitle(current)}</p>
+            <div className="mt-3 h-2 overflow-hidden rounded-full bg-ink" role="progressbar" aria-valuenow={percent} aria-valuemin={0} aria-valuemax={100}>
+              <div className="h-full rounded-full bg-accent" style={{ width: `${percent}%` }} />
+            </div>
+            <p className="mt-2 text-sm text-muted">{checkpointNote(current)}</p>
+          </>
+        ) : (
+          <p className="mt-2 text-base text-muted">{participation === "paused" ? "Computing is paused." : "Waiting for work."}</p>
+        )}
+        <p className="mt-3 text-sm leading-6 text-muted">
+          {online ? "This browser can receive new tasks while it is open." : "Offline. New tasks stay with the coordinator. Work already assigned can keep a local checkpoint."} {CLOSED_PAGE}
+        </p>
+      </section>
+
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+        <Metric label="Completed tasks" value={String(completed)} />
+        <Metric label="Verified contributions" value={String(completed)} />
+        <Metric label="Connection" value={connection} />
+      </div>
+
+      <section className="min-w-0 rounded-2xl border border-line bg-card/90 p-4 sm:p-5">
+        <h3 className="text-sm font-semibold">Device contribution</h3>
+        <div className="mt-3 space-y-3 text-sm leading-6">
+          <label className="flex items-start gap-2">
+            <input
+              className="mt-1"
+              type="checkbox"
+              checked={prefs.gpu}
+              onChange={(event) => onPrefs({ ...prefs, gpu: event.target.checked })}
+            />
+            <span>Allow a WebGPU attempt on small sum-of-squares tasks</span>
+          </label>
+          <label className="flex items-start gap-2">
+            <input
+              className="mt-1"
+              type="checkbox"
+              checked={prefs.background}
+              onChange={(event) => onPrefs({ ...prefs, background: event.target.checked })}
+            />
+            <span>Keep claiming tasks while this tab is in the background</span>
+          </label>
+        </div>
+        <div className="mt-4 flex flex-col gap-2 sm:flex-row">
+          {participation === "paused" ? (
+            <Button className="min-h-11 flex-1" onClick={onResume}>
+              Resume computing
+            </Button>
+          ) : (
+            <Button tone="warn" className="min-h-11 flex-1" onClick={onPause}>
+              Pause computing
+            </Button>
+          )}
+          <Button tone="ghost" className="min-h-11 flex-1" onClick={onLeave}>
+            Leave session
+          </Button>
+        </div>
+        {error ? (
+          <p role="alert" className="mt-3 text-sm text-bad">
+            {error}
+          </p>
+        ) : null}
+      </section>
+
+      <section className="min-w-0 rounded-2xl border border-line bg-card/90 p-4 sm:p-5">
+        <h3 className="text-sm font-semibold">Recent activity</h3>
+        {activity.length === 0 ? (
+          <p className="mt-2 text-sm text-muted">No activity yet.</p>
+        ) : (
+          <ul className="mt-2 space-y-2 text-sm leading-6 text-muted">
+            {activity.map((line, index) => (
+              <li key={`${line}-${index}`} className="break-words">
+                {line}
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+
+      <details className="min-w-0 rounded-2xl border border-line bg-card/90 p-4 sm:p-5">
+        <summary className="cursor-pointer text-base font-semibold">Advanced Device Diagnostics</summary>
+        <p className="mt-3 text-sm leading-6 text-muted">
+          Logical processors are a browser report, not CPU utilisation. A memory figure is a browser hint, not free RAM.
+        </p>
+        <dl className="mt-3 grid gap-3 text-sm sm:grid-cols-2">
+          <Diag label="Logical processors" value={device.hardware_concurrency == null ? "Not reported" : String(device.hardware_concurrency)} />
+          <Diag label="Browser" value={device.browser || creds.browser || "Not reported"} />
+          <Diag label="Device type estimate" value={device.device_type} />
+          <Diag label="WebGPU" value={"gpu" in navigator ? "Available in this browser" : "Not available"} />
+          <Diag label="Benchmark" value={benchmarkMs == null ? "Not stored" : formatMs(benchmarkMs)} />
+          <Diag label="Last heartbeat" value={heartbeatAt || "Waiting"} />
+          <Diag label="Connection" value={connection} />
+          <Diag label="GPU attempt" value={prefs.gpu ? "Allowed. CPU is used if it does not match." : "Off"} />
+          {device.device_memory_gb == null ? null : <Diag label="Device memory hint" value={`${device.device_memory_gb} GB`} />}
+        </dl>
+      </details>
+    </div>
+  );
+}
+
+function sessionNote(status: SessionStatus): string {
+  switch (status) {
+    case "created":
+      return "The owner has not started this session. You stay joined.";
+    case "active":
+      return "This session is active.";
+    case "paused":
+      return "The session is paused. This page will not claim new tasks.";
+    case "completed":
+      return "This session is completed.";
+    case "stopped":
+      return "This session is stopped. This page will not claim new tasks.";
+    default: {
+      const unexpected: never = status;
+      return unexpected;
+    }
+  }
+}
+
+function taskTitle(task: ClaimedTask): string {
+  if (task.kind === "mandelbrot") {
+    return `Mandelbrot tile ${task.x0 ?? 0}, ${task.y0 ?? 0}`;
+  }
+  if (task.kind === "sum_squares") {
+    return `Sum of squares ${task.start.toLocaleString()}–${task.end.toLocaleString()}`;
+  }
+  if (task.kind === "hash_chain") {
+    return `Hash chain ${task.start.toLocaleString()}–${task.end.toLocaleString()}`;
+  }
+  return task.kind;
+}
+
+function checkpointNote(task: ClaimedTask): string {
+  if (task.kind === "mandelbrot") return "This tile restarts if the connection drops. It does not resume mid-tile.";
+  if (task.checkpoint_step == null) return "No checkpoint on this task yet.";
+  return `Checkpoint saved at step ${task.checkpoint_step.toLocaleString()}.`;
+}
+
+function statusTone(status: Headline): string {
+  switch (status) {
+    case "online":
+    case "waiting":
+      return "bg-ok/15 text-ok";
+    case "executing":
+      return "bg-cyan/15 text-cyan";
+    case "connecting":
+    case "syncing":
+    case "paused":
+      return "bg-warn/15 text-warn";
+    case "disconnected":
+      return "bg-bad/15 text-bad";
+    case "left":
+      return "bg-white/10 text-muted";
+    default: {
+      const unexpected: never = status;
+      return unexpected;
+    }
+  }
+}
+
+function Metric({ label, value }: { label: string; value: string }) {
+  return (
+    <div className="min-w-0 rounded-2xl border border-line bg-card/90 px-3 py-3 sm:px-4">
+      <p className="text-sm text-muted">{label}</p>
+      <p className="mt-1 truncate text-xl font-semibold tabular-nums">{value}</p>
+    </div>
+  );
+}
+
+function Diag({ label, value }: { label: string; value: string }) {
+  return (
+    <div className="min-w-0">
+      <dt className="text-sm text-muted">{label}</dt>
+      <dd className="mt-1 break-words">{value}</dd>
+    </div>
+  );
+}
+
+function Shell({ wide, children }: { wide?: boolean; children: ReactNode }) {
+  return (
+    <main className={`mx-auto min-h-screen w-full overflow-x-hidden px-4 py-6 sm:px-6 sm:py-8 ${wide ? "max-w-3xl" : "max-w-lg"}`}>
+      <div className="mb-5 flex items-center gap-3">
         <Mark />
-        <div>
+        <div className="min-w-0">
           <h1 className="text-xl font-semibold">ComputeLink</h1>
-          <p className="text-xs text-muted">Intelligent Distributed Computing</p>
+          <p className="text-sm text-muted">Intelligent Distributed Computing</p>
         </div>
       </div>
-      <div className="rounded-2xl border border-line bg-card/90 p-4 shadow-[0_10px_30px_rgb(0_0_0/0.18)]">{children}</div>
+      {wide ? children : <div className="rounded-2xl border border-line bg-card/90 p-4 shadow-[0_10px_30px_rgb(0_0_0/0.18)] sm:p-5">{children}</div>}
     </main>
   );
 }
@@ -719,24 +1068,15 @@ function DeviceHints() {
   return (
     <dl className="grid grid-cols-2 gap-3 text-sm">
       <div>
-        <dt className="text-xs text-muted">CPU cores hint</dt>
+        <dt className="text-sm text-muted">Logical processors</dt>
         <dd>{device.hardware_concurrency ?? "not reported"}</dd>
       </div>
       {device.device_memory_gb == null ? null : (
         <div>
-          <dt className="text-xs text-muted">Memory hint</dt>
+          <dt className="text-sm text-muted">Memory hint</dt>
           <dd>{device.device_memory_gb} GB</dd>
         </div>
       )}
     </dl>
-  );
-}
-
-function Stat({ label, value }: { label: string; value: string }) {
-  return (
-    <div>
-      <dt className="text-xs text-muted">{label}</dt>
-      <dd className="mt-1">{value}</dd>
-    </div>
   );
 }

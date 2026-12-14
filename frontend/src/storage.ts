@@ -74,16 +74,19 @@ function workerKey(sessionId: string): string {
 }
 
 export function loadWorker(sessionId: string): WorkerCreds | null {
-  const parsed = read<WorkerCreds>(sessionStorage, workerKey(sessionId));
-  if (!parsed?.workerId || !parsed.workerToken) return null;
-  return parsed;
+  const stored = read<WorkerCreds>(localStorage, workerKey(sessionId)) ?? read<WorkerCreds>(sessionStorage, workerKey(sessionId));
+  if (!stored?.workerId || !stored.workerToken) return null;
+  return stored;
 }
 
 export function saveWorker(creds: WorkerCreds): void {
-  sessionStorage.setItem(workerKey(creds.sessionId), JSON.stringify(creds));
+  const json = JSON.stringify(creds);
+  localStorage.setItem(workerKey(creds.sessionId), json);
+  sessionStorage.setItem(workerKey(creds.sessionId), json);
 }
 
 export function clearWorker(sessionId: string): void {
+  localStorage.removeItem(workerKey(sessionId));
   sessionStorage.removeItem(workerKey(sessionId));
 }
 

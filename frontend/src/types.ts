@@ -194,6 +194,22 @@ export type Participant = {
   removed_at: string | null;
 };
 
+export type MembershipState = "none" | "active" | "left" | "removed";
+
+export type Membership = {
+  session_id: string;
+  name: string;
+  session_status: SessionStatus;
+  membership: MembershipState;
+  worker_id: string | null;
+  display_name: string | null;
+  paused: boolean;
+  heartbeat_interval_s: number;
+  benchmark_iters: number;
+  benchmark_ms: number | null;
+  completed_tasks: number;
+};
+
 export type JoinResult = {
   worker_id: string;
   worker_token: string;
