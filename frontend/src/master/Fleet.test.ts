@@ -48,7 +48,7 @@ function task(overrides: Partial<Task> = {}): Task {
 }
 
 describe("ownerContributorState", () => {
-  const now = Date.parse("2026-05-01T12:00:00Z");
+  const now = Date.parse("2026-05-01T12:00:00Z"); // epoch ms
 
   it("maps online assigned workers to Online and Working", () => {
     expect(ownerContributorState(worker(), [task()], now)).toBe("Online and Working");

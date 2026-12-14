@@ -273,7 +273,8 @@ export function Join({ sessionId: routeSessionId, token }: { sessionId: string; 
 
     const push = (line: string) => {
       if (!alive) return;
-      setActivity((prev) => [line, ...prev].slice(0, 8));
+      const stamped = `${new Date().toLocaleTimeString()} · ${line}`;
+      setActivity((prev) => [stamped, ...prev].slice(0, 24));
     };
 
     const forgetWorker = () => {
@@ -381,6 +382,10 @@ export function Join({ sessionId: routeSessionId, token }: { sessionId: string; 
         return;
       }
       refreshWorkLock(active.workerId, tabIdRef.current);
+      push("Initializing worker.");
+      push(`Checking task configuration for ${task.kind}.`);
+      push("Loading input data and assigned range.");
+      push(`Starting assigned chunk ${task.start.toLocaleString()}–${task.end.toLocaleString()}.`);
       state.held.push(task);
       await saveCheckpoint(active.workerId, task);
       await saveActiveWork({
@@ -437,6 +442,7 @@ export function Join({ sessionId: routeSessionId, token }: { sessionId: string; 
           const next = { ...task, checkpoint_step: step, checkpoint_sum: sum };
           task.checkpoint_step = step;
           task.checkpoint_sum = sum;
+          push(`Saving checkpoint at unit ${step.toLocaleString()}.`);
           void saveCheckpoint(active.workerId, next).then(() => recordLocalChunk(active.workerId));
           if (!onlineRef.current) {
             if (alive) setHeartbeatFailed(true);
@@ -486,6 +492,8 @@ export function Join({ sessionId: routeSessionId, token }: { sessionId: string; 
         await requestWakeLock();
         const result = await handle.promise;
         await releaseWakeLock();
+        push("Chunk completed. Preparing result.");
+        push("Uploading result. Waiting for server acknowledgement.");
         let ack: { valid: boolean; reason: string };
         try {
           ack = await api.result(task, active.workerId, active.workerToken, result.value, result.elapsed_ms, result.pixels);
@@ -516,7 +524,7 @@ export function Join({ sessionId: routeSessionId, token }: { sessionId: string; 
         const engine = "engine" in result && result.engine === "webgpu" ? " WebGPU matched the CPU sum." : "";
         push(
           ack.valid
-            ? `Finished ${shortId(task.task_id)} in ${formatMs(result.elapsed_ms)}. Java accepted the result.${engine}`
+            ? `Submission successful. Java validated ${shortId(task.task_id)} in ${formatMs(result.elapsed_ms)}; awaiting owner verification.${engine}`
             : `Result rejected: ${ack.reason}`,
         );
         void api.workHistory(active.workerId, active.workerToken).then((rows) => {

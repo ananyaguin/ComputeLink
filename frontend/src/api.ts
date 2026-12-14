@@ -9,7 +9,10 @@ import type {
   EventLog,
   Heartbeat,
   ImageTile,
+  ImportConfirm,
+  ImportPreview,
   Job,
+  JobProgressBreakdown,
   JoinInfo,
   NotificationItem,
   Offer,
@@ -200,6 +203,55 @@ export const api = {
     request<Job[]>(`/api/sessions/${sessionId}/jobs`, master(token)),
   createJob: (sessionId: string, token: string, body: Record<string, unknown>) =>
     request<Job>(`/api/sessions/${sessionId}/jobs`, { method: "POST", ...master(token), body }),
+  uploadImportPackage: async (sessionId: string, token: string, file: File) => {
+    const body = new FormData();
+    body.append("file", file);
+    const headers = new Headers();
+    headers.set("X-Master-Token", token);
+    let response: Response;
+    try {
+      response = await fetch(`${backendOrigin()}/api/sessions/${sessionId}/imports`, {
+        method: "POST",
+        headers,
+        body,
+      });
+    } catch {
+      throw unreachable();
+    }
+    if (!response.ok) {
+      let payload: unknown = null;
+      try {
+        payload = await response.json();
+      } catch {
+        payload = null;
+      }
+      throw new ApiError(response.status, messageFrom(payload, "Import upload failed."));
+    }
+    return (await response.json()) as ImportPreview;
+  },
+  listImports: (sessionId: string, token: string) =>
+    request<ImportPreview[]>(`/api/sessions/${sessionId}/imports`, master(token)),
+  confirmImport: (packageId: string, token: string) =>
+    request<ImportConfirm>(`/api/imports/${packageId}/confirm`, {
+      method: "POST",
+      ...master(token),
+    }),
+  jobProgressBreakdown: (jobId: string, token: string) =>
+    request<JobProgressBreakdown>(`/api/jobs/${jobId}/progress-breakdown`, master(token)),
+  exportJob: async (jobId: string, token: string) => {
+    const headers = new Headers();
+    headers.set("X-Master-Token", token);
+    let response: Response;
+    try {
+      response = await fetch(`${backendOrigin()}/api/jobs/${jobId}/export`, { headers });
+    } catch {
+      throw unreachable();
+    }
+    if (!response.ok) {
+      throw new ApiError(response.status, "Export failed.");
+    }
+    return response.blob();
+  },
   uploadAsset: async (sessionId: string, token: string, file: File, kind: "image" | "video") => {
     const body = new FormData();
     body.append("file", file);

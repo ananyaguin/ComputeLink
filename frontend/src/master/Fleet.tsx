@@ -45,8 +45,6 @@ export function Fleet({ data, now }: PanelProps) {
     );
   }
 
-  const nowMs = Date.parse(now);
-
   return (
     <div className="grid gap-3 lg:grid-cols-2">
       {data.workers.map((worker) => {
@@ -64,7 +62,7 @@ export function Fleet({ data, now }: PanelProps) {
           ? data.jobs.find((job) => job.id === activeTasks[0].job_id)
           : null;
         const open = openId === worker.id;
-        const presence = ownerContributorState(worker, activeTasks, Number.isFinite(nowMs) ? nowMs : Date.now());
+        const presence = ownerContributorState(worker, activeTasks, now);
         return (
           <Card key={worker.id}>
             <div className="flex items-start justify-between gap-3">

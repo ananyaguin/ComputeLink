@@ -5,12 +5,14 @@ import com.computelink.compute.RenderMath;
 import com.computelink.compute.TileMath;
 import com.computelink.domain.Job;
 import com.computelink.domain.JobAsset;
+import com.computelink.domain.JobWorkUnit;
 import com.computelink.domain.Project;
 import com.computelink.domain.Session;
 import com.computelink.domain.Settings;
 import com.computelink.domain.Task;
 import com.computelink.dto.Wire;
 import com.computelink.repository.JobRepository;
+import com.computelink.repository.JobWorkUnitRepository;
 import com.computelink.repository.ProjectRepository;
 import com.computelink.repository.TaskRepository;
 import com.computelink.repository.TaskResultRepository;
@@ -53,6 +55,7 @@ public class JobService {
     private final ProjectRepository projects;
     private final TaskRepository tasks;
     private final TaskResultRepository results;
+    private final JobWorkUnitRepository workUnits;
     private final AssetService assets;
     private final ObjectMapper json;
 
@@ -62,6 +65,7 @@ public class JobService {
             ProjectRepository projects,
             TaskRepository tasks,
             TaskResultRepository results,
+            JobWorkUnitRepository workUnits,
             AssetService assets,
             ObjectMapper json
     ) {
@@ -70,6 +74,7 @@ public class JobService {
         this.projects = projects;
         this.tasks = tasks;
         this.results = results;
+        this.workUnits = workUnits;
         this.assets = assets;
         this.json = json;
     }
@@ -163,6 +168,11 @@ public class JobService {
             counts.merge(task.getStatus(), 1, Integer::sum);
         }
         int total = counts.values().stream().mapToInt(Integer::intValue).sum();
+        int pending = counts.getOrDefault(Task.PENDING, 0);
+        int assigned = counts.getOrDefault(Task.ASSIGNED, 0) + counts.getOrDefault(Task.RUNNING, 0);
+        int official = (int) workUnits.countByJob_IdAndStatus(job.getId(), JobWorkUnit.OWNER_VERIFIED)
+                + (int) workUnits.countByJob_IdAndStatus(job.getId(), JobWorkUnit.IMPORTED_VERIFIED);
+        int awaiting = (int) workUnits.countByJob_IdAndStatus(job.getId(), JobWorkUnit.AWAITING_REVIEW);
         return new Wire.JobView(
                 job.getId(),
                 job.getSession().getId(),
@@ -187,7 +197,12 @@ public class JobService {
                 job.isPaused(),
                 job.getWorkloadVersion(),
                 readMap(job.getRequirementsJson()),
-                job.getWorkMode()
+                job.getWorkMode(),
+                job.getImportedCompletedUnits(),
+                job.isRequireOwnerVerification(),
+                official,
+                awaiting,
+                pending + assigned
         );
     }
 

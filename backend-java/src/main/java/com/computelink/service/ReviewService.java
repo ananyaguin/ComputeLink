@@ -43,6 +43,7 @@ public class ReviewService {
     private final SessionMemberRepository members;
     private final TaskRepository tasks;
     private final ProjectRepository projects;
+    private final ProjectImportService projectImports;
 
     public ReviewService(
             CoordinatorKit kit,
@@ -55,7 +56,8 @@ public class ReviewService {
             TaskResultRepository results,
             SessionMemberRepository members,
             TaskRepository tasks,
-            ProjectRepository projects
+            ProjectRepository projects,
+            ProjectImportService projectImports
     ) {
         this.kit = kit;
         this.accounts = accounts;
@@ -68,6 +70,7 @@ public class ReviewService {
         this.members = members;
         this.tasks = tasks;
         this.projects = projects;
+        this.projectImports = projectImports;
     }
 
     @Transactional
@@ -92,6 +95,7 @@ public class ReviewService {
         row.setCreatedAt(now);
         row.setUpdatedAt(now);
         submissions.save(row);
+        projectImports.markAwaitingReview(job, task, stored.getId(), row.getId(), stored.getValue(), stored.getReason());
         writeAction(row.getId(), null, "submitted", "Contributor submitted a validated result.");
         notifyOwners(job.getSession().getId(), "submission.awaiting", "Submission awaiting review",
                 worker.getDisplayName() + " submitted task " + task.getId().substring(0, 8) + " for " + job.getName());
@@ -144,6 +148,7 @@ public class ReviewService {
                 row.setOwnerNotes(note);
                 row.setReviewedAt(now);
                 row.setReviewedBy(owner == null ? null : owner.getId());
+                projectImports.markOwnerVerified(row.getId());
             }
             case "request_revision" -> {
                 if (note.isBlank()) {
@@ -165,6 +170,7 @@ public class ReviewService {
                 row.setOwnerNotes(note);
                 row.setReviewedAt(now);
                 row.setReviewedBy(owner == null ? null : owner.getId());
+                projectImports.markRejected(row.getId());
             }
             case "reopen" -> {
                 if (!Submission.APPROVED.equals(row.getReviewStatus())) {

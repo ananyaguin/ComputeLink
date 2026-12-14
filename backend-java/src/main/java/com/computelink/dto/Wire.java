@@ -218,7 +218,44 @@ public final class Wire {
             boolean paused,
             String workloadVersion,
             Map<String, Object> requirements,
-            String workMode
+            String workMode,
+            int importedCompletedUnits,
+            boolean requireOwnerVerification,
+            int officialVerifiedUnits,
+            int awaitingVerificationUnits,
+            int remainingDistributedUnits
+    ) {
+    }
+
+    public record ImportPreview(
+            String packageId,
+            String name,
+            String workload,
+            int formatVersion,
+            int totalUnits,
+            int previouslyCompleted,
+            int remaining,
+            boolean validationOk,
+            String validationMessage,
+            boolean canContinueAutomatically,
+            List<String> uploadedFiles,
+            Map<String, Object> config,
+            String status
+    ) {
+    }
+
+    public record ImportConfirmView(String packageId, String jobId, String status, String message) {
+    }
+
+    public record JobProgressBreakdown(
+            String jobId,
+            int importedCompleted,
+            int newlyDistributed,
+            int inProgress,
+            int submittedAwaitingVerification,
+            int ownerAccepted,
+            int rejectedOrFailed,
+            int remaining
     ) {
     }
 

@@ -129,6 +129,45 @@ export type Job = {
   workload_version?: string;
   requirements?: { min_cores?: number; min_memory_gb?: number; gpu?: boolean; estimate?: string } | null;
   work_mode?: string;
+  imported_completed_units?: number;
+  require_owner_verification?: boolean;
+  official_verified_units?: number;
+  awaiting_verification_units?: number;
+  remaining_distributed_units?: number;
+};
+
+export type ImportPreview = {
+  package_id: string;
+  name: string;
+  workload: string;
+  format_version: number;
+  total_units: number;
+  previously_completed: number;
+  remaining: number;
+  validation_ok: boolean;
+  validation_message: string;
+  can_continue_automatically: boolean;
+  uploaded_files: string[];
+  config: Record<string, unknown>;
+  status: string;
+};
+
+export type ImportConfirm = {
+  package_id: string;
+  job_id: string;
+  status: string;
+  message: string;
+};
+
+export type JobProgressBreakdown = {
+  job_id: string;
+  imported_completed: number;
+  newly_distributed: number;
+  in_progress: number;
+  submitted_awaiting_verification: number;
+  owner_accepted: number;
+  rejected_or_failed: number;
+  remaining: number;
 };
 
 export type Attempt = {

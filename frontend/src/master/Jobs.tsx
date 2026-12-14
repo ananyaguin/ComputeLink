@@ -599,7 +599,32 @@ export function Jobs({ data, now, masterToken, reload, reportError }: PanelProps
                     Cancel job
                   </Button>
                 ) : null}
+                <Button
+                  tone="ghost"
+                  onClick={() =>
+                    void api
+                      .exportJob(job.id, masterToken)
+                      .then((blob) => {
+                        const url = URL.createObjectURL(blob);
+                        const anchor = document.createElement("a");
+                        anchor.href = url;
+                        anchor.download = `computelink-export-${job.id.slice(0, 8)}.zip`;
+                        anchor.click();
+                        URL.revokeObjectURL(url);
+                      })
+                      .catch((error: unknown) => reportError(error instanceof Error ? error.message : "Export failed."))
+                  }
+                >
+                  Export Project
+                </Button>
               </div>
+              {job.require_owner_verification || (job.imported_completed_units ?? 0) > 0 ? (
+                <p className="mt-2 text-xs text-muted">
+                  Official verified {job.official_verified_units ?? 0} · awaiting verification {job.awaiting_verification_units ?? 0} ·
+                  imported completed {job.imported_completed_units ?? 0} · remaining distributed {job.remaining_distributed_units ?? 0}.
+                  Java-validated task completion is separate from owner-verified official progress.
+                </p>
+              ) : null}
               {job.kind === "hash_chain" || job.kind === "sum_squares" || job.kind === "monte_carlo_pi" ? (
                 <p className="mt-1 text-xs text-muted">
                   {job.total_units.toLocaleString()} {job.kind === "monte_carlo_pi" ? "samples" : "steps"} · {job.chunk_size.toLocaleString()} per task · seed {job.seed}

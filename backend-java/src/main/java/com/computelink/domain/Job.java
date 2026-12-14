@@ -89,6 +89,19 @@ public class Job {
     @Column(name = "completed_at")
     private LocalDateTime completedAt;
 
+    @Column(name = "imported_completed_units", nullable = false)
+    private int importedCompletedUnits;
+
+    @Column(name = "require_owner_verification", nullable = false)
+    private boolean requireOwnerVerification;
+
+    @Column(name = "import_package_id", length = 32)
+    private String importPackageId;
+
+    @JdbcTypeCode(SqlTypes.LONGVARCHAR)
+    @Column(name = "official_manifest_json")
+    private String officialManifestJson;
+
     public Job() {
     }
 
@@ -250,5 +263,37 @@ public class Job {
 
     public void setRequirementsJson(String requirementsJson) {
         this.requirementsJson = requirementsJson;
+    }
+
+    public int getImportedCompletedUnits() {
+        return importedCompletedUnits;
+    }
+
+    public void setImportedCompletedUnits(int importedCompletedUnits) {
+        this.importedCompletedUnits = importedCompletedUnits;
+    }
+
+    public boolean isRequireOwnerVerification() {
+        return requireOwnerVerification;
+    }
+
+    public void setRequireOwnerVerification(boolean requireOwnerVerification) {
+        this.requireOwnerVerification = requireOwnerVerification;
+    }
+
+    public String getImportPackageId() {
+        return importPackageId;
+    }
+
+    public void setImportPackageId(String importPackageId) {
+        this.importPackageId = importPackageId;
+    }
+
+    public String getOfficialManifestJson() {
+        return officialManifestJson;
+    }
+
+    public void setOfficialManifestJson(String officialManifestJson) {
+        this.officialManifestJson = officialManifestJson;
     }
 }

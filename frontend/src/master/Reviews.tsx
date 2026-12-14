@@ -73,6 +73,12 @@ export function Reviews({ data, now, masterToken, reportError }: PanelProps) {
   return (
     <div className="grid gap-4 lg:grid-cols-[1fr_1.1fr]">
       <div className="space-y-4">
+        <section className="rounded-2xl border border-line bg-card/90 p-4">
+          <h2 className="text-sm font-semibold">Submitted Work / Review Queue</h2>
+          <p className="mt-1 text-xs text-muted">
+            Contributor submissions await your verification. Java-validated execution is not official project progress until you accept it.
+          </p>
+        </section>
         {summary ? (
           <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
             <Stat label="Awaiting review" value={summary.awaiting_reviews} />

@@ -7,6 +7,7 @@ import { Analytics } from "./Analytics";
 import { Assistant } from "./Assistant";
 import { BenchmarkLab } from "./BenchmarkLab";
 import { Fleet } from "./Fleet";
+import { ImportWork } from "./ImportWork";
 import { Jobs } from "./Jobs";
 import { Overview } from "./Overview";
 import { Recovery } from "./Recovery";
@@ -25,8 +26,9 @@ const TABS = [
   ["benchmark", "Benchmark Lab", "analytics"],
   ["recovery", "Recovery Lab", "recovery"],
   ["jobs", "Workloads", "jobs"],
+  ["import", "Import Work", "jobs"],
   ["tasks", "Task Monitor", "tasks"],
-  ["reviews", "Reviews", "analytics"],
+  ["reviews", "Review Queue", "analytics"],
   ["analytics", "Results", "analytics"],
   ["settings", "Settings", "settings"],
 ] as const;
@@ -369,6 +371,7 @@ export function Dashboard() {
                 {data ? data.events.length : 0} {data?.events.length === 1 ? "event" : "events"}
               </button>
             </div>
+            <Button onClick={() => select("import")}>Import Work</Button>
             <ProfileMenu onLeave={forget} />
           </div>
         </header>
@@ -401,6 +404,8 @@ function Panel({ tab, props }: { tab: TabId; props: PanelProps }) {
       return <Fleet {...props} />;
     case "jobs":
       return <Jobs {...props} />;
+    case "import":
+      return <ImportWork {...props} />;
     case "tasks":
       return <Tasks {...props} />;
     case "reviews":

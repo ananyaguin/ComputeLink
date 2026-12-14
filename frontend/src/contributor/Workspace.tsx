@@ -107,6 +107,10 @@ export function ContributorWorkspace(props: {
   }, [props.completed, props.online, props.current?.task_id]);
 
   useEffect(() => {
+    if (props.current) setTab("workspace");
+  }, [props.current?.task_id]);
+
+  useEffect(() => {
     let alive = true;
     void api.contributorSummary(props.sessionId, props.userToken).then((row) => {
       if (alive) setSummary(row);
@@ -565,19 +569,57 @@ export function ContributorWorkspace(props: {
                 </div>
               </section>
             ) : (
-              <section className="rounded-2xl border border-line bg-card/90 p-4">
-                <h2 className="text-sm font-semibold">Automatic computation workspace</h2>
-                <dl className="mt-3 grid gap-2 text-sm">
-                  <div><dt className="text-muted">Job</dt><dd className="break-all">{props.current.job_id}</dd></div>
-                  <div><dt className="text-muted">Task</dt><dd className="break-all">{props.current.task_id}</dd></div>
-                  <div><dt className="text-muted">Assigned</dt><dd>{taskTitle(props.current)}</dd></div>
-                  <div><dt className="text-muted">Progress</dt><dd>{percent}% (from the running adapter)</dd></div>
-                  <div><dt className="text-muted">Checkpoint</dt><dd>{checkpointNote(props.current)}</dd></div>
-                </dl>
-                <div className="mt-3 h-2 overflow-hidden rounded-full bg-ink" role="progressbar" aria-valuenow={percent} aria-valuemin={0} aria-valuemax={100}>
-                  <div className="h-full rounded-full bg-accent" style={{ width: `${percent}%` }} />
-                </div>
-              </section>
+              <div className="space-y-4" data-testid="live-workspace">
+                <section className="rounded-2xl border border-line bg-card/90 p-4">
+                  <h2 className="text-sm font-semibold">Live Workspace · Active Task</h2>
+                  <dl className="mt-3 grid gap-2 text-sm sm:grid-cols-2">
+                    <div><dt className="text-xs text-muted">Job</dt><dd className="break-all">{props.current.job_id}</dd></div>
+                    <div><dt className="text-xs text-muted">Workload</dt><dd>{props.current.kind}</dd></div>
+                    <div><dt className="text-xs text-muted">Task</dt><dd className="break-all">{props.current.task_id}</dd></div>
+                    <div><dt className="text-xs text-muted">Assigned units</dt><dd>{taskTitle(props.current)}</dd></div>
+                    <div><dt className="text-xs text-muted">Execution status</dt><dd>{headlineLabel(props.status)}</dd></div>
+                    <div><dt className="text-xs text-muted">Lease</dt><dd className="break-all">{props.current.lease_expires_at || "—"}</dd></div>
+                  </dl>
+                </section>
+                <section className="rounded-2xl border border-line bg-card/90 p-4">
+                  <h2 className="text-sm font-semibold">Live progress</h2>
+                  <p className="mt-2 text-sm text-muted">
+                    Assigned span {props.current.start.toLocaleString()}–{props.current.end.toLocaleString()} · completed fraction {percent}% from the running adapter
+                    {props.current.checkpoint_step != null
+                      ? ` · checkpoint at ${props.current.checkpoint_step.toLocaleString()}`
+                      : ""}
+                  </p>
+                  <div className="mt-3 h-2 overflow-hidden rounded-full bg-ink" role="progressbar" aria-valuenow={percent} aria-valuemin={0} aria-valuemax={100}>
+                    <div className="h-full rounded-full bg-accent" style={{ width: `${percent}%` }} />
+                  </div>
+                </section>
+                <section className="rounded-2xl border border-line bg-card/90 p-4">
+                  <h2 className="text-sm font-semibold">Workload execution</h2>
+                  <WorkloadView task={props.current} fraction={props.fraction} />
+                </section>
+                <section className="rounded-2xl border border-line bg-ink/80 p-4 font-mono text-xs">
+                  <h2 className="mb-2 font-sans text-sm font-semibold text-text">Activity</h2>
+                  <ul className="max-h-56 space-y-1 overflow-auto text-muted" data-testid="activity-terminal">
+                    {props.activity.length === 0 ? <li>Waiting for worker events…</li> : null}
+                    {props.activity.map((line, index) => (
+                      <li key={`${line}-${index}`} className={lineTone(line)}>
+                        {line}
+                      </li>
+                    ))}
+                  </ul>
+                </section>
+                {percent >= 100 ? (
+                  <section className="rounded-2xl border border-ok/40 bg-card/90 p-4 space-y-2">
+                    <h2 className="text-sm font-semibold">Submission</h2>
+                    <p className="text-sm">
+                      Your work is ready to submit. The owner will verify your result before it becomes part of the official project.
+                    </p>
+                    <p className="text-xs text-muted">
+                      Automatic workloads upload the Java-validated result and place it in the owner review queue. Local progress is not official until the owner accepts it.
+                    </p>
+                  </section>
+                ) : null}
+              </div>
             )}
           </div>
         ) : null}
@@ -890,6 +932,58 @@ function checkpointNote(task: ClaimedTask): string {
   if (task.kind === "mandelbrot") return "This tile restarts if the connection drops.";
   if (task.checkpoint_step == null) return "No checkpoint on this task yet.";
   return `Checkpoint saved at step ${task.checkpoint_step.toLocaleString()}.`;
+}
+
+function lineTone(line: string): string {
+  if (/rejected|failed|error|could not/i.test(line)) return "text-bad";
+  if (/successful|accepted|finished|validated|checkpoint/i.test(line)) return "text-ok";
+  if (/offline|waiting|warning|disconnected/i.test(line)) return "text-warn";
+  return "text-muted";
+}
+
+function WorkloadView({ task, fraction }: { task: ClaimedTask; fraction: number }) {
+  const percent = Math.round(Math.min(1, Math.max(0, fraction)) * 1000) / 10;
+  if (task.kind === "sum_squares" || task.kind === "hash_chain" || task.kind === "monte_carlo_pi") {
+    return (
+      <dl className="mt-2 grid gap-2 text-sm sm:grid-cols-2">
+        <div><dt className="text-xs text-muted">Current range</dt><dd>{task.start.toLocaleString()}–{task.end.toLocaleString()}</dd></div>
+        <div><dt className="text-xs text-muted">Completed units (adapter)</dt><dd>{percent}%</dd></div>
+        <div><dt className="text-xs text-muted">Checkpoint</dt><dd>{checkpointNote(task)}</dd></div>
+        <div><dt className="text-xs text-muted">Checksum / sum</dt><dd>{task.checkpoint_sum ?? "pending"}</dd></div>
+      </dl>
+    );
+  }
+  if (task.kind === "render_3d" || task.kind === "mandelbrot") {
+    return (
+      <dl className="mt-2 grid gap-2 text-sm sm:grid-cols-2">
+        <div><dt className="text-xs text-muted">Current tile</dt><dd>{task.tile ?? task.start}</dd></div>
+        <div><dt className="text-xs text-muted">Region</dt><dd>{task.x0},{task.y0} → {task.x1},{task.y1}</dd></div>
+        <div><dt className="text-xs text-muted">Render progress</dt><dd>{percent}%</dd></div>
+        <div><dt className="text-xs text-muted">Preview</dt><dd className="text-muted">Pixel preview appears after the tile result is accepted by Java.</dd></div>
+      </dl>
+    );
+  }
+  if (task.kind === "image_processing") {
+    return (
+      <dl className="mt-2 grid gap-2 text-sm sm:grid-cols-2">
+        <div><dt className="text-xs text-muted">Operation</dt><dd>{task.operation ?? "—"}</dd></div>
+        <div><dt className="text-xs text-muted">Tile region</dt><dd>{task.x0},{task.y0} → {task.x1},{task.y1}</dd></div>
+        <div><dt className="text-xs text-muted">Overlap</dt><dd>{task.overlap ?? 0}</dd></div>
+        <div><dt className="text-xs text-muted">Progress</dt><dd>{percent}%</dd></div>
+      </dl>
+    );
+  }
+  if (task.kind === "video_processing") {
+    return (
+      <dl className="mt-2 grid gap-2 text-sm sm:grid-cols-2">
+        <div><dt className="text-xs text-muted">Frame / segment</dt><dd>{task.start.toLocaleString()}–{task.end.toLocaleString()}</dd></div>
+        <div><dt className="text-xs text-muted">Operation</dt><dd>{task.operation ?? "—"}</dd></div>
+        <div><dt className="text-xs text-muted">Progress</dt><dd>{percent}%</dd></div>
+        <div><dt className="text-xs text-muted">FPS hint</dt><dd>{task.fps ?? "—"}</dd></div>
+      </dl>
+    );
+  }
+  return <p className="mt-2 text-sm text-muted">{taskTitle(task)}</p>;
 }
 
 function statusTone(status: Headline): string {
