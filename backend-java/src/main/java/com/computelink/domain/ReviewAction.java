@@ -2,36 +2,32 @@ package com.computelink.domain;
 
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
-import jakarta.persistence.FetchType;
 import jakarta.persistence.Id;
-import jakarta.persistence.JoinColumn;
-import jakarta.persistence.ManyToOne;
 import jakarta.persistence.Table;
 import java.time.LocalDateTime;
 
 @Entity
-@Table(name = "review_events")
-public class ReviewEvent {
+@Table(name = "review_actions")
+public class ReviewAction {
 
     @Id
     @Column(nullable = false, length = 32)
     private String id;
 
-    @ManyToOne(fetch = FetchType.LAZY, optional = false)
-    @JoinColumn(name = "submission_id", nullable = false)
-    private Submission submission;
+    @Column(name = "submission_id", nullable = false, length = 32)
+    private String submissionId;
+
+    @Column(name = "actor_user_id", length = 32)
+    private String actorUserId;
 
     @Column(nullable = false, length = 24)
     private String action;
 
-    @Column(nullable = false, length = 500)
+    @Column(nullable = false, length = 1000)
     private String note = "";
 
     @Column(name = "created_at", nullable = false)
     private LocalDateTime createdAt;
-
-    public ReviewEvent() {
-    }
 
     public String getId() {
         return id;
@@ -41,12 +37,20 @@ public class ReviewEvent {
         this.id = id;
     }
 
-    public Submission getSubmission() {
-        return submission;
+    public String getSubmissionId() {
+        return submissionId;
     }
 
-    public void setSubmission(Submission submission) {
-        this.submission = submission;
+    public void setSubmissionId(String submissionId) {
+        this.submissionId = submissionId;
+    }
+
+    public String getActorUserId() {
+        return actorUserId;
+    }
+
+    public void setActorUserId(String actorUserId) {
+        this.actorUserId = actorUserId;
     }
 
     public String getAction() {

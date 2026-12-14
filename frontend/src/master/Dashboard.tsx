@@ -4,10 +4,12 @@ import { openSocket, type SocketState } from "../socket";
 import { clearAccount, clearMaster, loadAccount, loadMaster, saveMaster, type MasterCreds } from "../storage";
 import { Button, Field, Icon, Mark, Pill, Skeleton, inputClass, type IconName } from "../ui";
 import { Analytics } from "./Analytics";
+import { Assistant } from "./Assistant";
 import { Fleet } from "./Fleet";
 import { Jobs } from "./Jobs";
 import { Overview } from "./Overview";
 import { Recovery } from "./Recovery";
+import { Reviews } from "./Reviews";
 import { Scheduler } from "./Scheduler";
 import { SettingsPanel } from "./SettingsPanel";
 import { Tasks } from "./Tasks";
@@ -16,12 +18,14 @@ import type { Config, DashboardData, MemberSession } from "../types";
 
 const TABS = [
   ["overview", "Overview", "overview"],
-  ["fleet", "Worker Fleet", "fleet"],
   ["jobs", "Job Management", "jobs"],
-  ["tasks", "Task Distribution", "tasks"],
-  ["scheduler", "AI Scheduler", "scheduler"],
+  ["fleet", "Contributors", "fleet"],
+  ["tasks", "Task Monitor", "tasks"],
+  ["reviews", "Submissions & Reviews", "analytics"],
+  ["scheduler", "Network Monitor", "scheduler"],
+  ["assistant", "AI Assistant", "scheduler"],
   ["recovery", "Failure Recovery", "recovery"],
-  ["analytics", "Analytics", "analytics"],
+  ["analytics", "Results & Artifacts", "analytics"],
   ["settings", "Settings", "settings"],
 ] as const;
 
@@ -396,8 +400,12 @@ function Panel({ tab, props }: { tab: TabId; props: PanelProps }) {
       return <Jobs {...props} />;
     case "tasks":
       return <Tasks {...props} />;
+    case "reviews":
+      return <Reviews {...props} />;
     case "scheduler":
       return <Scheduler {...props} />;
+    case "assistant":
+      return <Assistant {...props} />;
     case "recovery":
       return <Recovery {...props} />;
     case "analytics":

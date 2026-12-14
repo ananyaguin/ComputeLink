@@ -12,6 +12,4 @@ public interface SessionMemberRepository extends JpaRepository<SessionMember, St
     List<SessionMember> findByUser_IdOrderByCreatedAtAsc(String userId);
 
     List<SessionMember> findBySession_IdOrderByCreatedAtAsc(String sessionId);
-
-    Optional<SessionMember> findByWorkerId(String workerId);
 }

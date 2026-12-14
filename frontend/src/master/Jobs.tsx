@@ -7,7 +7,7 @@ import { Button, Card, Empty, Field, Pill, inputClass } from "../ui";
 import type { ImageTile, ProjectInfo, WorkloadInfo } from "../types";
 import type { PanelProps } from "./props";
 
-type Kind = "mandelbrot" | "hash_chain" | "sum_squares";
+type Kind = "mandelbrot" | "hash_chain" | "sum_squares" | "record_review";
 type Quality = "draft" | "standard" | "fine";
 
 const qualityIters: Record<Quality, number> = { draft: 40, standard: 80, fine: 160 };
@@ -26,6 +26,8 @@ function kindLabel(kind: string): string {
       return "Hash chain";
     case "sum_squares":
       return "Sum of squares";
+    case "record_review":
+      return "Record review (human)";
     default:
       return kind;
   }
@@ -53,6 +55,7 @@ export function Jobs({ data, now, masterToken, reload, reportError }: PanelProps
   const [summary, setSummary] = useState("");
   const [category, setCategory] = useState("mathematical");
   const [minCores, setMinCores] = useState(1);
+  const [recordsText, setRecordsText] = useState("First record to review\nSecond record to review");
 
   useEffect(() => {
     let alive = true;
@@ -112,6 +115,15 @@ export function Jobs({ data, now, masterToken, reload, reportError }: PanelProps
           ...shared,
           total_units: total,
           chunk_size: chunk,
+        });
+      } else if (kind === "record_review") {
+        const records = recordsText
+          .split("\n")
+          .map((line) => line.trim())
+          .filter(Boolean);
+        await api.createJob(data.session.id, masterToken, {
+          ...shared,
+          records,
         });
       } else {
         const unexpected: never = kind;
@@ -203,7 +215,13 @@ export function Jobs({ data, now, masterToken, reload, reportError }: PanelProps
                   const next = event.target.value;
                   setCategory(next);
                   const runnable = workloads.find((item) => item.category === next && item.executable);
-                  if (runnable && (runnable.id === "hash_chain" || runnable.id === "sum_squares" || runnable.id === "mandelbrot")) {
+                  if (
+                    runnable &&
+                    (runnable.id === "hash_chain" ||
+                      runnable.id === "sum_squares" ||
+                      runnable.id === "mandelbrot" ||
+                      runnable.id === "record_review")
+                  ) {
                     setKind(runnable.id);
                   }
                 }}
@@ -227,9 +245,23 @@ export function Jobs({ data, now, masterToken, reload, reportError }: PanelProps
                 onChange={(event) => {
                   const next = event.target.value;
                   const kindNext: Kind =
-                    next === "hash_chain" ? "hash_chain" : next === "sum_squares" ? "sum_squares" : "mandelbrot";
+                    next === "hash_chain"
+                      ? "hash_chain"
+                      : next === "sum_squares"
+                        ? "sum_squares"
+                        : next === "record_review"
+                          ? "record_review"
+                          : "mandelbrot";
                   setKind(kindNext);
-                  setName(kindNext === "mandelbrot" ? "Mandelbrot set" : kindNext === "sum_squares" ? "Sum of squares" : "Range scan");
+                  setName(
+                    kindNext === "mandelbrot"
+                      ? "Mandelbrot set"
+                      : kindNext === "sum_squares"
+                        ? "Sum of squares"
+                        : kindNext === "record_review"
+                          ? "Record review"
+                          : "Range scan",
+                  );
                 }}
               >
                 {executable.map((item) => (
@@ -286,6 +318,16 @@ export function Jobs({ data, now, masterToken, reload, reportError }: PanelProps
                   <input className={inputClass} type="number" min={1} value={chunk} onChange={(event) => setChunk(Number(event.target.value))} required />
                 </Field>
               </>
+            ) : kind === "record_review" ? (
+              <Field label="Records" hint="One record per line. Each line becomes a human-assisted task.">
+                <textarea
+                  className={inputClass}
+                  rows={5}
+                  value={recordsText}
+                  onChange={(event) => setRecordsText(event.target.value)}
+                  required
+                />
+              </Field>
             ) : null}
             </>
             ) : null}
@@ -319,7 +361,7 @@ export function Jobs({ data, now, masterToken, reload, reportError }: PanelProps
           return (
             <Card key={job.id} title={job.name} action={<Pill value={job.paused ? "paused" : job.status} />}>
               <p className="text-sm text-muted">
-                {job.project_name ? `${job.project_name} · ` : ""}{kindLabel(job.kind)} · {shortId(job.id)} · {job.completed_tasks}/{job.task_count} verified tasks · created {ago(job.created_at, now)}
+                {job.project_name ? `${job.project_name} · ` : ""}{kindLabel(job.kind)} · {job.work_mode ?? "automatic"} · {shortId(job.id)} · {job.completed_tasks}/{job.task_count} verified tasks · created {ago(job.created_at, now)}
               </p>
               <div className="mt-3 flex flex-wrap gap-2">
                 {job.published === false ? (

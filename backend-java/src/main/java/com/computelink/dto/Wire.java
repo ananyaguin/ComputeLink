@@ -63,8 +63,8 @@ public final class Wire {
             @Min(1) @Max(256) Integer minCores,
             @DecimalMin("0") @DecimalMax("512") Double minMemoryGb,
             Boolean requiresGpu,
-            @Size(max = 16) String workMode,
-            @Size(max = 20_000) String sourceText
+            @Size(max = 24) String workMode,
+            List<@Size(max = 4000) String> records
     ) {
     }
 
@@ -74,7 +74,9 @@ public final class Wire {
             @DecimalMin("0") @DecimalMax("1") Double fraction,
             @Min(0) Long value,
             @DecimalMin("0") @DecimalMax("600000") Double elapsedMs,
-            @Size(max = 250_000) String pixels
+            @Size(max = 250_000) String pixels,
+            @Size(max = 20_000) String text,
+            @Size(max = 1000) String notes
     ) {
     }
 
@@ -250,9 +252,8 @@ public final class Wire {
             Integer y1,
             Integer checkpointStep,
             Long checkpointSum,
-            String text,
-            String draft,
-            String instructions
+            String workMode,
+            String inputText
     ) {
     }
 
@@ -338,6 +339,7 @@ public final class Wire {
             String categoryLabel,
             String name,
             String description,
+            String workMode,
             boolean executable,
             boolean checkpoint,
             boolean gpu,
@@ -354,6 +356,7 @@ public final class Wire {
             String category,
             String categoryLabel,
             String kind,
+            String workMode,
             String explanation,
             String purpose,
             String calculates,
@@ -373,57 +376,8 @@ public final class Wire {
             int taskCount,
             int completedTasks,
             String status,
-            String workMode
+            Wire.AssessmentView assessment
     ) {
-    }
-
-    public record AssessmentView(
-            String source,
-            boolean suitable,
-            String summary,
-            String taskSize,
-            String gpu,
-            String duration,
-            List<String> warnings
-    ) {
-    }
-
-    public record SubmissionView(
-            String id,
-            String taskId,
-            String jobId,
-            String jobName,
-            String kind,
-            String workMode,
-            String workerId,
-            String contributor,
-            String status,
-            String body,
-            String createdAt,
-            List<ReviewEventView> history
-    ) {
-    }
-
-    public record ReviewEventView(String action, String note, String createdAt) {
-    }
-
-    public record NoticeView(Integer id, String kind, String message, String createdAt, boolean read) {
-    }
-
-    public record AssistantView(String source, String answer, List<String> evidence) {
-    }
-
-    public record TextBody(
-            @NotBlank @Size(max = 20_000) String body,
-            @NotBlank @Size(min = 8, max = 32) String attemptId,
-            @NotBlank @Size(min = 8, max = 80) String leaseToken
-    ) {
-    }
-
-    public record NoteBody(@Size(max = 500) String note) {
-    }
-
-    public record AskBody(@NotBlank @Size(max = 500) String question) {
     }
 
     public record WorkItem(
@@ -431,14 +385,100 @@ public final class Wire {
             String jobId,
             String jobName,
             String kind,
+            String workMode,
             String status,
+            String reviewStatus,
             int start,
             int end,
             int attemptNumber,
             String startedAt,
             String finishedAt,
-            Boolean resultValid
+            Boolean resultValid,
+            String inputPreview
     ) {
+    }
+
+    public record SubmissionView(
+            String id,
+            String sessionId,
+            String jobId,
+            String jobName,
+            String taskId,
+            String attemptId,
+            String resultId,
+            String workerId,
+            String workerName,
+            String workMode,
+            String kind,
+            String reviewStatus,
+            boolean validationValid,
+            String validationReason,
+            String contributorNotes,
+            String ownerNotes,
+            Long resultValue,
+            String payloadPreview,
+            String createdAt,
+            String reviewedAt,
+            List<ReviewActionView> history
+    ) {
+    }
+
+    public record ReviewActionView(String id, String action, String note, String actorUserId, String createdAt) {
+    }
+
+    public record ReviewRequest(@NotBlank @Size(max = 24) String action, @Size(max = 1000) String note) {
+    }
+
+    public record NotificationView(String id, String kind, String title, String body, String sessionId, String createdAt, boolean read) {
+    }
+
+    public record AssessmentView(
+            boolean suitable,
+            String summary,
+            String resourceNote,
+            String recommendedTaskSize,
+            String durationNote,
+            String warning,
+            String source
+    ) {
+    }
+
+    public record AssistantRequest(@NotBlank @Size(max = 500) String question) {
+    }
+
+    public record AssistantReply(String answer, String mode, List<String> evidence) {
+    }
+
+    public record ContributorSummary(
+            String displayName,
+            String email,
+            int availableJobs,
+            int activeContributions,
+            int completedTasks,
+            int pendingReviews,
+            int approvedSubmissions,
+            int rejectedSubmissions,
+            String deviceStatus
+    ) {
+    }
+
+    public record OwnerSummary(
+            int projects,
+            int publishedJobs,
+            int activeWorkers,
+            int runningTasks,
+            int completedTasks,
+            int awaitingReviews,
+            int approvedResults,
+            int failedTasks,
+            int revisionRequested
+    ) {
+    }
+
+    public record DraftRequest(@NotBlank @Size(max = 20_000) String text) {
+    }
+
+    public record DraftView(String taskId, String text, String updatedAt) {
     }
 
     public record MemberSessionView(

@@ -21,6 +21,10 @@ public interface TaskRepository extends JpaRepository<Task, String> {
 
     long countByAssignedWorker_IdAndStatusIn(String workerId, Collection<String> statuses);
 
+    long countByJob_Session_IdAndStatus(String sessionId, String status);
+
+    long countByJob_Session_IdAndStatusIn(String sessionId, Collection<String> statuses);
+
     Optional<Task> findFirstByJob_Session_IdAndStatusInOrderByCreatedAtAscStartUnitAsc(
             String sessionId,
             Collection<String> statuses

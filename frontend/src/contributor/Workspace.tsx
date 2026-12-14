@@ -1,0 +1,646 @@
+import { useEffect, useMemo, useState } from "react";
+import { api } from "../api";
+import { CLOSED_PAGE, headlineLabel, type Headline } from "../contributor";
+import { formatMs, shortId } from "../format";
+import type { DeviceInfo } from "../device";
+import { sessionLabel } from "../status";
+import type { WorkerCreds } from "../storage";
+import type {
+  ClaimedTask,
+  ContributorSummary,
+  NotificationItem,
+  Offer,
+  SessionStatus,
+  Submission,
+  WorkItem,
+} from "../types";
+import { Button, Field, Mark, inputClass } from "../ui";
+
+type Tab =
+  | "overview"
+  | "available"
+  | "active"
+  | "completed"
+  | "device"
+  | "ai"
+  | "notifications"
+  | "profile"
+  | "workspace";
+
+const NAV: { id: Tab; label: string }[] = [
+  { id: "overview", label: "Overview" },
+  { id: "available", label: "Available Work" },
+  { id: "active", label: "My Active Work" },
+  { id: "workspace", label: "Workspace" },
+  { id: "completed", label: "Completed Work" },
+  { id: "device", label: "My Device" },
+  { id: "ai", label: "AI Recommendations" },
+  { id: "notifications", label: "Notifications" },
+  { id: "profile", label: "Profile" },
+];
+
+export function ContributorWorkspace(props: {
+  contributor: string;
+  email: string;
+  userToken: string;
+  sessionId: string;
+  sessionName: string;
+  sessionStatus: SessionStatus;
+  status: Headline;
+  connection: string;
+  online: boolean;
+  current: ClaimedTask | null;
+  fraction: number;
+  completed: number;
+  activity: string[];
+  prefs: { gpu: boolean; background: boolean };
+  participation: "active" | "paused";
+  error: string;
+  heartbeatAt: string;
+  benchmarkMs: number | null;
+  device: DeviceInfo;
+  creds: WorkerCreds;
+  offers: Offer[];
+  history: WorkItem[];
+  onOffer: (action: "accept" | "start" | "stop", jobId: string) => void;
+  onHumanSubmit: (task: ClaimedTask, text: string, notes: string) => Promise<void>;
+  onLogout: () => void;
+  onPrefs: (next: { gpu: boolean; background: boolean }) => void;
+  onPause: () => void;
+  onResume: () => void;
+  onLeave: () => void;
+}) {
+  const [tab, setTab] = useState<Tab>("overview");
+  const [summary, setSummary] = useState<ContributorSummary | null>(null);
+  const [submissions, setSubmissions] = useState<Submission[]>([]);
+  const [notes, setNotes] = useState<NotificationItem[]>([]);
+  const [search, setSearch] = useState("");
+  const [modeFilter, setModeFilter] = useState("all");
+  const [eligibleOnly, setEligibleOnly] = useState(false);
+  const [selectedOffer, setSelectedOffer] = useState<Offer | null>(null);
+  const [assessOpen, setAssessOpen] = useState(false);
+  const [draft, setDraft] = useState("");
+  const [notesText, setNotesText] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    let alive = true;
+    void api.contributorSummary(props.sessionId, props.userToken).then((row) => {
+      if (alive) setSummary(row);
+    }).catch(() => undefined);
+    void api.mySubmissions(props.creds.workerId, props.creds.workerToken).then((rows) => {
+      if (alive) setSubmissions(rows);
+    }).catch(() => undefined);
+    void api.notifications(props.userToken).then((rows) => {
+      if (alive) setNotes(rows);
+    }).catch(() => undefined);
+    const timer = window.setInterval(() => {
+      void api.contributorSummary(props.sessionId, props.userToken).then((row) => {
+        if (alive) setSummary(row);
+      }).catch(() => undefined);
+      void api.mySubmissions(props.creds.workerId, props.creds.workerToken).then((rows) => {
+        if (alive) setSubmissions(rows);
+      }).catch(() => undefined);
+      void api.notifications(props.userToken).then((rows) => {
+        if (alive) setNotes(rows);
+      }).catch(() => undefined);
+    }, 5000);
+    return () => {
+      alive = false;
+      window.clearInterval(timer);
+    };
+  }, [props.sessionId, props.userToken, props.creds.workerId, props.creds.workerToken, props.completed, props.current?.task_id]);
+
+  useEffect(() => {
+    if (props.current?.kind === "record_review" || props.current?.work_mode === "human") {
+      setTab("workspace");
+      setDraft(props.current.input_text ?? "");
+      void api.loadDraft(props.current.task_id, props.creds.workerId, props.creds.workerToken).then((row) => {
+        if (row.text) setDraft(row.text);
+      }).catch(() => undefined);
+    }
+  }, [props.current?.task_id, props.current?.kind, props.current?.work_mode, props.creds.workerId, props.creds.workerToken, props.current?.input_text]);
+
+  const filtered = useMemo(() => {
+    return props.offers.filter((offer) => {
+      if (modeFilter !== "all" && offer.work_mode !== modeFilter) return false;
+      if (eligibleOnly && !offer.eligible) return false;
+      if (!search.trim()) return true;
+      const hay = `${offer.job_name} ${offer.project_name} ${offer.category_label} ${offer.kind}`.toLowerCase();
+      return hay.includes(search.trim().toLowerCase());
+    });
+  }, [props.offers, search, modeFilter, eligibleOnly]);
+
+  const activeOffers = props.offers.filter((offer) => offer.contributing);
+  const percent = Math.max(0, Math.min(100, Math.round(props.fraction * 100)));
+
+  async function saveDraft() {
+    if (!props.current) return;
+    setBusy(true);
+    try {
+      await api.saveDraft(props.current.task_id, props.creds.workerId, props.creds.workerToken, draft);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function submitHuman() {
+    if (!props.current) return;
+    setBusy(true);
+    try {
+      await props.onHumanSubmit(props.current, draft, notesText);
+      setNotesText("");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div data-testid="contributor-dashboard" className="min-h-screen w-full overflow-x-hidden md:grid" style={{ gridTemplateColumns: "220px minmax(0,1fr)" }}>
+      <aside className="border-line bg-panel/80 backdrop-blur md:min-h-screen md:border-r">
+        <div className="flex items-center gap-3 px-4 py-4">
+          <Mark className="h-8 w-8 shrink-0" />
+          <div className="min-w-0">
+            <p className="truncate text-sm font-semibold">ComputeLink</p>
+            <p className="text-xs text-muted">Contributor</p>
+          </div>
+        </div>
+        <nav className="flex gap-1 overflow-x-auto px-2 pb-3 md:flex-col">
+          {NAV.map((item) => (
+            <button
+              key={item.id}
+              type="button"
+              onClick={() => setTab(item.id)}
+              className={`rounded-xl px-3 py-2 text-left text-sm whitespace-nowrap ${
+                tab === item.id ? "bg-accent text-ink" : "text-muted hover:bg-elevated hover:text-text"
+              }`}
+            >
+              {item.label}
+            </button>
+          ))}
+        </nav>
+      </aside>
+      <main className="min-w-0 max-w-3xl overflow-x-hidden px-4 py-4 md:max-w-none md:px-6">
+        <header className="mb-5 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+          <div>
+            <h1 className="text-lg font-semibold">{NAV.find((item) => item.id === tab)?.label}</h1>
+            <p className="text-xs text-muted">
+              {props.contributor} · {props.sessionName} · {sessionLabel(props.sessionStatus)}
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2 text-xs">
+            <span data-testid="contributor-status" className={`rounded-full px-2.5 py-1 font-medium ${statusTone(props.status)}`}>
+              {headlineLabel(props.status)}
+            </span>
+            <span className="rounded-full border border-line bg-card px-2.5 py-1 text-muted">{props.connection}</span>
+            <span className="rounded-full border border-line bg-card px-2.5 py-1 text-muted">{props.online ? "Online" : "Offline"}</span>
+          </div>
+        </header>
+
+        {props.error ? (
+          <p role="alert" className="mb-4 rounded-xl border border-bad/40 bg-card px-3 py-2 text-sm text-bad">
+            {props.error}
+          </p>
+        ) : null}
+
+        {tab === "overview" ? (
+          <div className="space-y-4">
+            <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
+              <Metric label="Available jobs" value={String(summary?.available_jobs ?? filtered.length)} />
+              <Metric label="Active contributions" value={String(summary?.active_contributions ?? activeOffers.length)} />
+              <Metric label="Completed tasks" value={String(summary?.completed_tasks ?? props.completed)} />
+              <Metric label="Verified contributions" value={String(summary?.approved_submissions ?? props.completed)} />
+              <Metric label="Pending reviews" value={String(summary?.pending_reviews ?? 0)} />
+              <Metric label="Approved" value={String(summary?.approved_submissions ?? 0)} />
+              <Metric label="Rejected" value={String(summary?.rejected_submissions ?? 0)} />
+              <Metric label="Device" value={summary?.device_status ?? props.connection} />
+              <Metric label="Work status" value={headlineLabel(props.status)} />
+            </div>
+            <section className="rounded-2xl border border-line bg-card/90 p-4">
+              <h2 className="text-sm font-semibold">Session</h2>
+              <p className="mt-2 text-base text-muted">
+                {props.current
+                  ? `Working on ${props.current.kind}.`
+                  : props.participation === "paused"
+                    ? "Computing is paused. No new tasks will be claimed."
+                    : "Waiting for work."}
+              </p>
+              <p className="mt-2 text-sm text-muted">{props.email}</p>
+              <p className="mt-1 text-sm text-muted">{CLOSED_PAGE}</p>
+              <ul className="mt-3 space-y-1 text-sm text-muted">
+                {props.activity.slice(0, 6).map((line, index) => (
+                  <li key={`${line}-${index}`}>{line}</li>
+                ))}
+              </ul>
+              <div className="mt-4 flex flex-wrap gap-2">
+                {props.participation === "paused" ? (
+                  <Button onClick={props.onResume}>Resume computing</Button>
+                ) : (
+                  <Button tone="warn" onClick={props.onPause}>
+                    Pause computing
+                  </Button>
+                )}
+                <Button tone="ghost" onClick={props.onLeave}>
+                  Leave session
+                </Button>
+              </div>
+            </section>
+          </div>
+        ) : null}
+
+        {tab === "available" ? (
+          <div className="space-y-4">
+            <div className="flex flex-wrap gap-2">
+              <input className={`${inputClass} max-w-xs`} placeholder="Search jobs" value={search} onChange={(event) => setSearch(event.target.value)} />
+              <select className={inputClass} value={modeFilter} onChange={(event) => setModeFilter(event.target.value)}>
+                <option value="all">All modes</option>
+                <option value="automatic">Automatic</option>
+                <option value="human">Human-assisted</option>
+              </select>
+              <label className="flex items-center gap-2 text-sm text-muted">
+                <input type="checkbox" checked={eligibleOnly} onChange={(event) => setEligibleOnly(event.target.checked)} />
+                Eligible only
+              </label>
+            </div>
+            {filtered.length === 0 ? (
+              <p className="text-sm text-muted">No published jobs match these filters.</p>
+            ) : (
+              <div className="grid gap-3">
+                {filtered.map((offer) => (
+                  <section key={offer.job_id} className="rounded-2xl border border-line bg-card/90 p-4">
+                    <p className="text-xs text-muted">
+                      {offer.project_name} · {offer.category_label} · {offer.work_mode} · {shortId(offer.job_id)}
+                    </p>
+                    <h3 className="mt-1 text-lg font-semibold">{offer.job_name}</h3>
+                    <p className="mt-2 text-sm text-muted">{offer.explanation}</p>
+                    <p className="mt-2 text-sm">
+                      Eligibility · {offer.eligibility}
+                      {offer.assessment ? ` · AI: ${offer.assessment.summary}` : ""}
+                    </p>
+                    <div className="mt-3 flex flex-wrap gap-2">
+                      <Button tone="ghost" onClick={() => setSelectedOffer(offer)}>
+                        View job
+                      </Button>
+                      {!offer.accepted ? (
+                        <Button onClick={() => props.onOffer("accept", offer.job_id)}>Accept work</Button>
+                      ) : !offer.contributing ? (
+                        <Button
+                          disabled={!offer.eligible}
+                          onClick={() => {
+                            setSelectedOffer(offer);
+                            setAssessOpen(true);
+                          }}
+                        >
+                          Start contributing
+                        </Button>
+                      ) : (
+                        <Button tone="ghost" onClick={() => props.onOffer("stop", offer.job_id)}>
+                          Stop new tasks
+                        </Button>
+                      )}
+                    </div>
+                  </section>
+                ))}
+              </div>
+            )}
+          </div>
+        ) : null}
+
+        {tab === "active" ? (
+          <div className="space-y-4">
+            {activeOffers.length === 0 && !props.current ? (
+              <p className="text-sm text-muted">No active contributions. Accept a job and start contributing first.</p>
+            ) : null}
+            {activeOffers.map((offer) => (
+              <section key={offer.job_id} className="rounded-2xl border border-line bg-card/90 p-4 text-sm">
+                <p className="font-semibold">{offer.job_name}</p>
+                <p className="text-muted">
+                  {offer.work_mode} · {offer.kind} · {offer.completed_tasks}/{offer.task_count} tasks
+                </p>
+                <Button className="mt-3" tone="ghost" onClick={() => setTab("workspace")}>
+                  Open workspace
+                </Button>
+              </section>
+            ))}
+            {props.current ? (
+              <section className="rounded-2xl border border-line bg-card/90 p-4 text-sm">
+                <p className="font-semibold">Assigned task {shortId(props.current.task_id)}</p>
+                <p className="text-muted">
+                  {props.current.kind} · {props.current.work_mode ?? "automatic"} · attempt {props.current.attempt_number}
+                </p>
+                <p className="mt-2">{taskTitle(props.current)}</p>
+                <p className="mt-1 text-muted">Progress {percent}%</p>
+                <Button className="mt-3" onClick={() => setTab("workspace")}>
+                  Continue in workspace
+                </Button>
+              </section>
+            ) : null}
+          </div>
+        ) : null}
+
+        {tab === "workspace" ? (
+          <div className="space-y-4">
+            {!props.current ? (
+              <p className="text-sm text-muted">
+                {props.participation === "paused"
+                  ? "Computing is paused. No new tasks will be claimed."
+                  : "Waiting for an authorized task. Accept a job and press Start contributing."}
+              </p>
+            ) : props.current.kind === "record_review" || props.current.work_mode === "human" ? (
+              <section className="rounded-2xl border border-line bg-card/90 p-4 space-y-3">
+                <h2 className="text-sm font-semibold">Human-assisted workspace</h2>
+                <p className="text-sm text-muted">Task {props.current.task_id}</p>
+                <div>
+                  <p className="text-xs text-muted">Assigned input</p>
+                  <pre className="mt-1 max-h-40 overflow-auto rounded-xl border border-line bg-ink/40 p-3 text-sm whitespace-pre-wrap">
+                    {props.current.input_text || "(empty)"}
+                  </pre>
+                </div>
+                <Field label="Edited output">
+                  <textarea className={inputClass} rows={8} value={draft} onChange={(event) => setDraft(event.target.value)} />
+                </Field>
+                <Field label="Notes for the owner">
+                  <input className={inputClass} value={notesText} onChange={(event) => setNotesText(event.target.value)} />
+                </Field>
+                <div className="flex flex-wrap gap-2">
+                  <Button tone="ghost" disabled={busy} onClick={() => void saveDraft()}>
+                    Save draft
+                  </Button>
+                  <Button disabled={busy || !draft.trim()} onClick={() => void submitHuman()}>
+                    Submit work
+                  </Button>
+                </div>
+              </section>
+            ) : (
+              <section className="rounded-2xl border border-line bg-card/90 p-4">
+                <h2 className="text-sm font-semibold">Automatic computation workspace</h2>
+                <dl className="mt-3 grid gap-2 text-sm">
+                  <div><dt className="text-muted">Job</dt><dd className="break-all">{props.current.job_id}</dd></div>
+                  <div><dt className="text-muted">Task</dt><dd className="break-all">{props.current.task_id}</dd></div>
+                  <div><dt className="text-muted">Assigned</dt><dd>{taskTitle(props.current)}</dd></div>
+                  <div><dt className="text-muted">Progress</dt><dd>{percent}% (from the running adapter)</dd></div>
+                  <div><dt className="text-muted">Checkpoint</dt><dd>{checkpointNote(props.current)}</dd></div>
+                </dl>
+                <div className="mt-3 h-2 overflow-hidden rounded-full bg-ink" role="progressbar" aria-valuenow={percent} aria-valuemin={0} aria-valuemax={100}>
+                  <div className="h-full rounded-full bg-accent" style={{ width: `${percent}%` }} />
+                </div>
+              </section>
+            )}
+          </div>
+        ) : null}
+
+        {tab === "completed" ? (
+          <div className="space-y-3">
+            {props.history.length === 0 && submissions.length === 0 ? (
+              <p className="text-sm text-muted">No completed work yet.</p>
+            ) : null}
+            {submissions.map((row) => (
+              <section key={row.id} className="rounded-2xl border border-line bg-card/90 p-4 text-sm">
+                <p className="font-medium">
+                  {row.job_name} · {row.review_status}
+                </p>
+                <p className="text-muted">
+                  Task {shortId(row.task_id)} · {row.work_mode} · {row.validation_valid ? "validated" : "invalid"}
+                </p>
+                {row.owner_notes ? <p className="mt-1">Owner · {row.owner_notes}</p> : null}
+              </section>
+            ))}
+            {props.history.map((item) => (
+              <section key={`${item.task_id}-${item.attempt_number}`} className="rounded-2xl border border-line bg-card/90 p-4 text-sm">
+                <p className="font-medium">
+                  {item.job_name} · {item.status}
+                  {item.review_status ? ` · review ${item.review_status}` : ""}
+                </p>
+                <p className="text-muted">
+                  {item.kind} · attempt {item.attempt_number}
+                  {item.result_valid == null ? "" : item.result_valid ? " · Java verified" : " · Java rejected"}
+                </p>
+              </section>
+            ))}
+          </div>
+        ) : null}
+
+        {tab === "device" ? (
+          <section className="rounded-2xl border border-line bg-card/90 p-4">
+            <h2 className="text-sm font-semibold">My Device</h2>
+            <p className="mt-2 text-sm text-muted">
+              Labels mark how each metric was obtained. Logical processors are a browser report, not CPU utilisation. A memory figure is a browser hint, not free RAM.
+            </p>
+            <details className="mt-4">
+              <summary className="cursor-pointer text-base font-semibold">Advanced Device Diagnostics</summary>
+              <dl className="mt-4 grid gap-3 text-sm sm:grid-cols-2">
+                <Diag label="Logical processors" value={props.device.hardware_concurrency == null ? "Unavailable" : String(props.device.hardware_concurrency)} source="Browser reported" />
+                <Diag label="Device memory estimate" value={props.device.device_memory_gb == null ? "Unavailable" : `${props.device.device_memory_gb} GB`} source="Browser reported estimate" />
+                <Diag label="GPU / WebGPU" value={"gpu" in navigator ? "Available in this browser" : "Unavailable"} source="Browser API" />
+                <Diag label="Browser" value={props.device.browser || props.creds.browser || "Unavailable"} source="Browser reported" />
+                <Diag label="Platform estimate" value={props.device.device_type} source="Estimated" />
+                <Diag label="Worker connection" value={props.connection} source="Measured" />
+                <Diag label="Benchmark" value={props.benchmarkMs == null ? "Unavailable" : formatMs(props.benchmarkMs)} source="Measured" />
+                <Diag label="Last heartbeat" value={props.heartbeatAt || "Unavailable"} source="Measured" />
+              </dl>
+            </details>
+          </section>
+        ) : null}
+
+        {tab === "ai" ? (
+          <div className="space-y-3">
+            {props.offers.filter((offer) => offer.assessment).length === 0 ? (
+              <p className="text-sm text-muted">AI assessments appear after the coordinator evaluates your device against published jobs.</p>
+            ) : (
+              props.offers
+                .filter((offer) => offer.assessment)
+                .map((offer) => (
+                  <section key={offer.job_id} className="rounded-2xl border border-line bg-card/90 p-4 text-sm">
+                    <p className="font-medium">{offer.job_name}</p>
+                    <p className="mt-1">{offer.assessment?.summary}</p>
+                    <p className="mt-1 text-muted">{offer.assessment?.resource_note}</p>
+                    <p className="text-muted">Recommended size · {offer.assessment?.recommended_task_size}</p>
+                    <p className="text-muted">Duration · {offer.assessment?.duration_note}</p>
+                    {offer.assessment?.warning ? <p className="mt-1 text-warn">{offer.assessment.warning}</p> : null}
+                    <p className="mt-2 text-xs text-muted">Source · {offer.assessment?.source}</p>
+                  </section>
+                ))
+            )}
+          </div>
+        ) : null}
+
+        {tab === "notifications" ? (
+          <div className="space-y-2">
+            {notes.length === 0 ? (
+              <p className="text-sm text-muted">No notifications yet.</p>
+            ) : (
+              notes.map((item) => (
+                <button
+                  key={item.id}
+                  type="button"
+                  className={`w-full rounded-2xl border px-4 py-3 text-left text-sm ${item.read ? "border-line bg-card/70 text-muted" : "border-accent/40 bg-card"}`}
+                  onClick={() => {
+                    void api.readNotification(item.id, props.userToken).then(() =>
+                      setNotes((rows) => rows.map((row) => (row.id === item.id ? { ...row, read: true } : row))),
+                    );
+                  }}
+                >
+                  <p className="font-medium">{item.title}</p>
+                  <p className="mt-1">{item.body}</p>
+                </button>
+              ))
+            )}
+          </div>
+        ) : null}
+
+        {tab === "profile" ? (
+          <section className="rounded-2xl border border-line bg-card/90 p-4 space-y-4">
+            <div>
+              <p className="text-sm font-semibold">{props.contributor}</p>
+              <p className="text-sm text-muted">{props.email}</p>
+            </div>
+            <label className="flex items-start gap-2 text-sm">
+              <input
+                className="mt-1"
+                type="checkbox"
+                checked={props.prefs.gpu}
+                onChange={(event) => props.onPrefs({ ...props.prefs, gpu: event.target.checked })}
+              />
+              <span>Allow a WebGPU attempt on small sum-of-squares tasks</span>
+            </label>
+            <label className="flex items-start gap-2 text-sm">
+              <input
+                className="mt-1"
+                type="checkbox"
+                checked={props.prefs.background}
+                onChange={(event) => props.onPrefs({ ...props.prefs, background: event.target.checked })}
+              />
+              <span>Background claiming preference for jobs you already started. Never accepts or starts a job by itself.</span>
+            </label>
+            <div className="flex flex-wrap gap-2">
+              {props.participation === "paused" ? (
+                <Button onClick={props.onResume}>Resume computing</Button>
+              ) : (
+                <Button tone="warn" onClick={props.onPause}>
+                  Pause computing
+                </Button>
+              )}
+              <Button tone="ghost" onClick={props.onLeave}>
+                Leave session
+              </Button>
+              <Button tone="ghost" onClick={props.onLogout}>
+                Log out
+              </Button>
+            </div>
+          </section>
+        ) : null}
+      </main>
+
+      {selectedOffer ? (
+        <div className="fixed inset-0 z-30 flex items-end justify-center bg-ink/70 p-4 sm:items-center" onClick={() => { setSelectedOffer(null); setAssessOpen(false); }}>
+          <div className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-2xl border border-line bg-card p-5" onClick={(event) => event.stopPropagation()}>
+            <p className="text-xs text-muted">{selectedOffer.project_name} · {selectedOffer.work_mode}</p>
+            <h2 className="mt-1 text-xl font-semibold">{selectedOffer.job_name}</h2>
+            <dl className="mt-3 space-y-2 text-sm">
+              <div><dt className="text-muted">Purpose</dt><dd>{selectedOffer.purpose}</dd></div>
+              <div><dt className="text-muted">Calculates</dt><dd>{selectedOffer.calculates}</dd></div>
+              <div><dt className="text-muted">Input</dt><dd>{selectedOffer.input_note}</dd></div>
+              <div><dt className="text-muted">Output</dt><dd>{selectedOffer.output_note}</dd></div>
+              <div><dt className="text-muted">Privacy</dt><dd>{selectedOffer.privacy}</dd></div>
+              <div><dt className="text-muted">Device</dt><dd>{selectedOffer.eligibility}</dd></div>
+            </dl>
+            {assessOpen && selectedOffer.assessment ? (
+              <div className="mt-4 rounded-xl border border-line bg-ink/40 p-3 text-sm">
+                <p className="font-medium">AI device assessment</p>
+                <p className="mt-1">{selectedOffer.assessment.summary}</p>
+                <p className="mt-1 text-muted">{selectedOffer.assessment.resource_note}</p>
+                <p className="text-muted">Recommended task size · {selectedOffer.assessment.recommended_task_size}</p>
+                <p className="text-muted">Duration · {selectedOffer.assessment.duration_note}</p>
+                {selectedOffer.assessment.warning ? <p className="mt-1 text-warn">{selectedOffer.assessment.warning}</p> : null}
+                <p className="mt-2 text-xs text-muted">Source · {selectedOffer.assessment.source}. AI cannot authorize work.</p>
+              </div>
+            ) : null}
+            <div className="mt-4 flex flex-wrap gap-2">
+              {!selectedOffer.accepted ? (
+                <Button
+                  onClick={() => {
+                    props.onOffer("accept", selectedOffer.job_id);
+                    setSelectedOffer(null);
+                    setAssessOpen(false);
+                  }}
+                >
+                  Accept work
+                </Button>
+              ) : !selectedOffer.contributing ? (
+                <Button
+                  disabled={!selectedOffer.eligible}
+                  onClick={() => {
+                    props.onOffer("start", selectedOffer.job_id);
+                    setSelectedOffer(null);
+                    setAssessOpen(false);
+                    setTab("workspace");
+                  }}
+                >
+                  Confirm start contributing
+                </Button>
+              ) : null}
+              <Button tone="ghost" onClick={() => { setSelectedOffer(null); setAssessOpen(false); }}>
+                Cancel
+              </Button>
+            </div>
+          </div>
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+function Metric({ label, value }: { label: string; value: string }) {
+  return (
+    <div className="min-w-0 rounded-2xl border border-line bg-card/90 px-3 py-3">
+      <p className="text-xs text-muted">{label}</p>
+      <p className="mt-1 truncate text-xl font-semibold tabular-nums">{value}</p>
+    </div>
+  );
+}
+
+function Diag({ label, value, source }: { label: string; value: string; source: string }) {
+  return (
+    <div className="min-w-0">
+      <dt className="text-muted">{label}</dt>
+      <dd className="mt-1 break-words">{value}</dd>
+      <dd className="text-xs text-muted">{source}</dd>
+    </div>
+  );
+}
+
+function taskTitle(task: ClaimedTask): string {
+  if (task.kind === "mandelbrot") return `Mandelbrot tile ${task.x0 ?? 0}, ${task.y0 ?? 0}`;
+  if (task.kind === "sum_squares") return `Sum of squares ${task.start.toLocaleString()}–${task.end.toLocaleString()}`;
+  if (task.kind === "hash_chain") return `Hash chain ${task.start.toLocaleString()}–${task.end.toLocaleString()}`;
+  if (task.kind === "record_review") return `Record review · ${(task.input_text ?? "").slice(0, 80)}`;
+  return task.kind;
+}
+
+function checkpointNote(task: ClaimedTask): string {
+  if (task.kind === "mandelbrot") return "This tile restarts if the connection drops.";
+  if (task.checkpoint_step == null) return "No checkpoint on this task yet.";
+  return `Checkpoint saved at step ${task.checkpoint_step.toLocaleString()}.`;
+}
+
+function statusTone(status: Headline): string {
+  switch (status) {
+    case "online":
+    case "waiting":
+      return "bg-ok/15 text-ok";
+    case "executing":
+      return "bg-cyan/15 text-cyan";
+    case "connecting":
+    case "syncing":
+    case "paused":
+      return "bg-warn/15 text-warn";
+    case "disconnected":
+      return "bg-bad/15 text-bad";
+    case "left":
+      return "bg-white/10 text-muted";
+    default: {
+      const unexpected: never = status;
+      return unexpected;
+    }
+  }
+}

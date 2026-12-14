@@ -1,7 +1,9 @@
 import { backendOrigin } from "./origin";
 import type {
+  AssistantReply,
   ClaimedTask,
   Config,
+  ContributorSummary,
   CreatedSession,
   DashboardData,
   EventLog,
@@ -9,12 +11,10 @@ import type {
   ImageTile,
   Job,
   JoinInfo,
-  Assessment,
-  AssistantReply,
-  Notice,
+  NotificationItem,
   Offer,
+  OwnerSummary,
   ProjectInfo,
-  Submission,
   JoinResult,
   MemberSession,
   Membership,
@@ -23,6 +23,7 @@ import type {
   ResultAck,
   Session,
   Settings,
+  Submission,
   Task,
   WorkItem,
   WorkloadInfo,
@@ -304,9 +305,60 @@ export const api = {
         ...(pixels ? { pixels: encodePixels(pixels) } : {}),
       },
     }),
+  humanResult: (task: ClaimedTask, workerId: string, token: string, text: string, elapsedMs: number, notes?: string) =>
+    workerRequest<ResultAck>(`/api/tasks/${task.task_id}/result`, workerId, token, {
+      body: {
+        attempt_id: task.attempt_id,
+        lease_token: task.lease_token,
+        text,
+        elapsed_ms: elapsedMs,
+        notes: notes ?? "",
+      },
+    }),
+  saveDraft: (taskId: string, workerId: string, token: string, text: string) =>
+    workerRequest<{ task_id: string; text: string; updated_at: string }>(`/api/tasks/${taskId}/draft`, workerId, token, {
+      body: { text },
+    }),
+  loadDraft: (taskId: string, workerId: string, token: string) =>
+    workerRequest<{ task_id: string; text: string; updated_at: string | null }>(`/api/tasks/${taskId}/draft`, workerId, token, {
+      method: "GET",
+    }),
   release: (task: ClaimedTask, workerId: string, token: string) =>
     workerRequest<{ ok: boolean }>(`/api/tasks/${task.task_id}/release`, workerId, token, {
       body: { attempt_id: task.attempt_id, lease_token: task.lease_token },
+    }),
+  submissions: (sessionId: string, token: string, status?: string) =>
+    request<Submission[]>(
+      `/api/sessions/${sessionId}/submissions${status ? `?status=${encodeURIComponent(status)}` : ""}`,
+      master(token),
+    ),
+  submission: (submissionId: string, token: string) =>
+    request<Submission>(`/api/submissions/${submissionId}`, master(token)),
+  reviewSubmission: (submissionId: string, token: string, action: string, note: string, userToken?: string) =>
+    request<Submission>(`/api/submissions/${submissionId}/review`, {
+      method: "POST",
+      ...master(token),
+      userToken,
+      body: { action, note },
+    }),
+  mySubmissions: (workerId: string, token: string) =>
+    request<Submission[]>(`/api/workers/${workerId}/submissions`, { token, tokenHeader: "X-Worker-Token" }),
+  ownerSummary: (sessionId: string, token: string) =>
+    request<OwnerSummary>(`/api/sessions/${sessionId}/owner-summary`, master(token)),
+  contributorSummary: (sessionId: string, userToken: string) =>
+    request<ContributorSummary>(`/api/sessions/${sessionId}/contributor-summary`, { userToken }),
+  assistant: (sessionId: string, token: string, question: string) =>
+    request<AssistantReply>(`/api/sessions/${sessionId}/assistant`, {
+      method: "POST",
+      ...master(token),
+      body: { question },
+    }),
+  notifications: (userToken: string) =>
+    request<NotificationItem[]>("/api/accounts/notifications", { userToken }),
+  readNotification: (notificationId: string, userToken: string) =>
+    request<{ ok: boolean }>(`/api/accounts/notifications/${notificationId}/read`, {
+      method: "POST",
+      userToken,
     }),
 };
 

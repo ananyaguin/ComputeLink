@@ -1,27 +1,92 @@
 import { useEffect, useRef } from "react";
 
 type WorkerNode = { id: string; display_name: string; status: string };
+type TaskNode = { assigned_worker_id: string | null; status: string };
 
-export function NetworkBackdrop() {
+type Node = { x: number; y: number; phase: number; pulse: number };
+type Edge = { a: number; b: number; life: number };
+type Particle = { edge: number; t: number; speed: number };
+
+/** Shared animated network topology for owner and contributor dashboards. */
+export function NetworkBackground({ density = "auto" }: { density?: "auto" | "low" | "full" }) {
   const ref = useRef<HTMLCanvasElement>(null);
   useEffect(() => {
     const canvas = ref.current;
     const context = canvas?.getContext("2d");
     if (!canvas || !context) return;
+
     const media = window.matchMedia?.("(prefers-reduced-motion: reduce)");
-    const small = window.matchMedia?.("(max-width: 640px)");
     let frame = 0;
     let alive = true;
-    const count = small?.matches ? 8 : 18;
-    const nodes = Array.from({ length: count }, (_, index) => ({
-      x: (index * 53) % 100,
-      y: (index * 31) % 100,
-      phase: index / count,
-    }));
+    let last = 0;
+
+    const mobile = () => window.matchMedia("(max-width: 768px)").matches;
+    const count = () => {
+      if (density === "low" || (density === "auto" && mobile())) return 10;
+      return 22;
+    };
+
+    let nodes: Node[] = [];
+    let edges: Edge[] = [];
+    let particles: Particle[] = [];
+
+    const seed = () => {
+      const n = count();
+      nodes = Array.from({ length: n }, (_, index) => ({
+        x: ((index * 47) % 97) + 1.5,
+        y: ((index * 29) % 93) + 3.5,
+        phase: index / Math.max(1, n),
+        pulse: Math.random(),
+      }));
+      edges = [];
+      for (let a = 0; a < nodes.length; a += 1) {
+        for (let b = a + 1; b < nodes.length; b += 1) {
+          const dx = nodes[a].x - nodes[b].x;
+          const dy = nodes[a].y - nodes[b].y;
+          if (Math.hypot(dx, dy) < 28) {
+            edges.push({ a, b, life: 0.4 + Math.random() * 0.6 });
+          }
+        }
+      }
+      particles = edges.slice(0, Math.min(edges.length, mobile() ? 6 : 14)).map((_, index) => ({
+        edge: index % edges.length,
+        t: Math.random(),
+        speed: 0.08 + (index % 5) * 0.02,
+      }));
+    };
+    seed();
+
     const draw = (time: number) => {
       if (!alive) return;
+      const hidden = document.visibilityState === "hidden";
+      const reduced = media?.matches ?? false;
+      if (hidden || reduced) {
+        paint(time, true);
+        frame = window.requestAnimationFrame(draw);
+        return;
+      }
+      const dt = last === 0 ? 0.016 : Math.min(0.05, (time - last) / 1000);
+      last = time;
+      for (const node of nodes) {
+        node.pulse = (node.pulse + dt * 0.35) % 1;
+        node.x += Math.sin(time / 1000 + node.phase * 6) * 0.004;
+        node.y += Math.cos(time / 1100 + node.phase * 4) * 0.004;
+      }
+      for (const edge of edges) {
+        edge.life += Math.sin(time / 900 + edge.a) * 0.002;
+        edge.life = Math.max(0.15, Math.min(1, edge.life));
+      }
+      for (const particle of particles) {
+        particle.t = (particle.t + particle.speed * dt) % 1;
+      }
+      paint(time, false);
+      frame = window.requestAnimationFrame(draw);
+    };
+
+    const paint = (time: number, still: boolean) => {
       const width = canvas.clientWidth;
       const height = canvas.clientHeight;
+      if (width < 2 || height < 2) return;
       const ratio = Math.min(window.devicePixelRatio || 1, 2);
       const pixelWidth = Math.floor(width * ratio);
       const pixelHeight = Math.floor(height * ratio);
@@ -31,72 +96,103 @@ export function NetworkBackdrop() {
       }
       context.setTransform(ratio, 0, 0, ratio, 0, 0);
       context.clearRect(0, 0, width, height);
-      const reduced = media?.matches ?? false;
-      const tick = reduced ? 0 : time / 1000;
-      const points = nodes.map((node, index) => ({
-        x: ((node.x + Math.sin(tick * 0.15 + index) * 1.1) / 100) * width,
-        y: ((node.y + Math.cos(tick * 0.11 + index) * 1.1) / 100) * height,
-      }));
+
+      // Soft technical grid
+      context.strokeStyle = "rgba(66,120,180,0.05)";
       context.lineWidth = 1;
-      for (let left = 0; left < points.length; left += 1) {
-        for (let right = left + 1; right < points.length; right += 1) {
-          const dx = points[left].x - points[right].x;
-          const dy = points[left].y - points[right].y;
-          const distance = Math.hypot(dx, dy);
-          if (distance > 170) continue;
-          context.strokeStyle = `rgba(66,191,255,${(1 - distance / 170) * 0.2})`;
+      const step = 48;
+      for (let x = 0; x < width; x += step) {
+        context.beginPath();
+        context.moveTo(x, 0);
+        context.lineTo(x, height);
+        context.stroke();
+      }
+      for (let y = 0; y < height; y += step) {
+        context.beginPath();
+        context.moveTo(0, y);
+        context.lineTo(width, y);
+        context.stroke();
+      }
+
+      const tick = still ? 0 : time / 1000;
+      const points = nodes.map((node) => ({
+        x: (node.x / 100) * width,
+        y: (node.y / 100) * height,
+        pulse: node.pulse,
+      }));
+
+      for (const edge of edges) {
+        const left = points[edge.a];
+        const right = points[edge.b];
+        if (!left || !right) continue;
+        const alpha = edge.life * 0.22;
+        context.strokeStyle = `rgba(66,191,255,${alpha})`;
+        context.beginPath();
+        context.moveTo(left.x, left.y);
+        context.lineTo(right.x, right.y);
+        context.stroke();
+      }
+
+      if (!still) {
+        for (const particle of particles) {
+          const edge = edges[particle.edge];
+          if (!edge) continue;
+          const left = points[edge.a];
+          const right = points[edge.b];
+          if (!left || !right) continue;
+          const x = left.x + (right.x - left.x) * particle.t;
+          const y = left.y + (right.y - left.y) * particle.t;
+          context.fillStyle = "rgba(167,139,250,0.55)";
           context.beginPath();
-          context.moveTo(points[left].x, points[left].y);
-          context.lineTo(points[right].x, points[right].y);
-          context.stroke();
-          if (!reduced && (left + right) % 6 === 0) {
-            const along = (tick * 0.2 + nodes[left].phase) % 1;
-            context.fillStyle = "rgba(34,211,238,0.5)";
-            context.beginPath();
-            context.arc(
-              points[left].x + (points[right].x - points[left].x) * along,
-              points[left].y + (points[right].y - points[left].y) * along,
-              1.3,
-              0,
-              Math.PI * 2,
-            );
-            context.fill();
-          }
+          context.arc(x, y, 1.4, 0, Math.PI * 2);
+          context.fill();
         }
       }
+
       points.forEach((point, index) => {
-        const pulse = reduced ? 0.45 : 0.3 + 0.25 * Math.sin(tick * 1.3 + index);
-        context.fillStyle = `rgba(241,245,252,${pulse})`;
+        const glow = still ? 0.4 : 0.28 + 0.22 * Math.sin(tick * 1.4 + point.pulse * 6);
+        context.fillStyle = `rgba(241,245,252,${glow})`;
         context.beginPath();
-        context.arc(point.x, point.y, index % 7 === 0 ? 2.2 : 1.5, 0, Math.PI * 2);
+        context.arc(point.x, point.y, index % 5 === 0 ? 2.4 : 1.5, 0, Math.PI * 2);
         context.fill();
+        if (index % 5 === 0) {
+          context.strokeStyle = `rgba(66,191,255,${glow * 0.5})`;
+          context.beginPath();
+          context.arc(point.x, point.y, 5 + (still ? 0 : Math.sin(tick + index) * 1.2), 0, Math.PI * 2);
+          context.stroke();
+        }
       });
-      if (!reduced && document.visibilityState !== "hidden") frame = window.requestAnimationFrame(draw);
     };
+
     frame = window.requestAnimationFrame(draw);
-    const redraw = () => {
+    const onResize = () => {
+      seed();
       window.cancelAnimationFrame(frame);
       frame = window.requestAnimationFrame(draw);
     };
-    const onHide = () => {
-      if (document.visibilityState === "hidden") window.cancelAnimationFrame(frame);
-      else redraw();
+    const onVisibility = () => {
+      window.cancelAnimationFrame(frame);
+      frame = window.requestAnimationFrame(draw);
     };
-    window.addEventListener("resize", redraw);
-    document.addEventListener("visibilitychange", onHide);
-    media?.addEventListener("change", redraw);
+    window.addEventListener("resize", onResize);
+    document.addEventListener("visibilitychange", onVisibility);
+    media?.addEventListener("change", onResize);
     return () => {
       alive = false;
       window.cancelAnimationFrame(frame);
-      window.removeEventListener("resize", redraw);
-      document.removeEventListener("visibilitychange", onHide);
-      media?.removeEventListener("change", redraw);
+      window.removeEventListener("resize", onResize);
+      document.removeEventListener("visibilitychange", onVisibility);
+      media?.removeEventListener("change", onResize);
     };
-  }, []);
+  }, [density]);
+
   return <canvas ref={ref} className="network-backdrop" aria-hidden="true" />;
 }
 
-type TaskNode = { assigned_worker_id: string | null; status: string };
+/** @deprecated Prefer NetworkBackground — kept for existing imports. */
+export function NetworkBackdrop(props: { density?: "auto" | "low" | "full" }) {
+  return <NetworkBackground {...props} />;
+}
 
 export function SessionTopology({ workers, tasks }: { workers: WorkerNode[]; tasks: TaskNode[] }) {
   const live = workers.filter((worker) => worker.status !== "left").slice(0, 8);

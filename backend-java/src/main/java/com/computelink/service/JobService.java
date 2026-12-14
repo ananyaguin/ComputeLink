@@ -28,7 +28,7 @@ import org.springframework.web.server.ResponseStatusException;
 @Service
 public class JobService {
 
-    private static final Set<String> KINDS = Set.of("hash_chain", "mandelbrot", "sum_squares", "text_review");
+    private static final Set<String> KINDS = Set.of("hash_chain", "mandelbrot", "sum_squares", "record_review");
     private static final Set<String> QUALITIES = Set.of("draft", "standard", "fine");
     private static final TypeReference<Map<String, Object>> MAP = new TypeReference<>() {
     };
@@ -39,7 +39,6 @@ public class JobService {
     private final TaskRepository tasks;
     private final TaskResultRepository results;
     private final ObjectMapper json;
-    private final ReviewService reviews;
 
     public JobService(
             CoordinatorKit kit,
@@ -47,8 +46,7 @@ public class JobService {
             ProjectRepository projects,
             TaskRepository tasks,
             TaskResultRepository results,
-            ObjectMapper json,
-            ReviewService reviews
+            ObjectMapper json
     ) {
         this.kit = kit;
         this.jobs = jobs;
@@ -56,7 +54,6 @@ public class JobService {
         this.tasks = tasks;
         this.results = results;
         this.json = json;
-        this.reviews = reviews;
     }
 
     @Transactional
@@ -84,7 +81,7 @@ public class JobService {
             case "mandelbrot" -> mandelbrot(session, request, prefs, now);
             case "sum_squares" -> sumSquares(session, request, prefs, now);
             case "hash_chain" -> hashChain(session, request, prefs, now);
-            case "text_review" -> textReview(session, request, prefs, now);
+            case "record_review" -> recordReview(session, request, prefs, now);
             default -> throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "unsupported job kind");
         };
         kit.publish(session.getId(), "jobs");
@@ -219,49 +216,6 @@ public class JobService {
         return ranged(session, request, prefs, now, "sum_squares", "Sum of squares");
     }
 
-    private Job textReview(Session session, Wire.JobRequest request, Settings prefs, LocalDateTime now) {
-        String source = request.sourceText() == null ? "" : request.sourceText().trim();
-        if (source.isBlank()) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Paste the text contributors will correct.");
-        }
-        List<String> parts = new ArrayList<>();
-        for (String part : source.split("\\n\\s*\\n")) {
-            String item = part.trim();
-            if (!item.isBlank()) {
-                parts.add(item);
-            }
-        }
-        if (parts.isEmpty()) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Paste the text contributors will correct.");
-        }
-        if (parts.size() > prefs.getMaxTasksPerJob()) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "too many paragraphs; limit is " + prefs.getMaxTasksPerJob());
-        }
-        Map<String, Object> params = new LinkedHashMap<>();
-        params.put("items", parts);
-        params.put("instructions", request.summary() == null || request.summary().isBlank()
-                ? "Correct the passage, then submit it for the owner to review."
-                : request.summary().trim());
-        Job job = new Job();
-        job.setId(kit.newId());
-        job.setSession(session);
-        job.setName(kit.cleanName(request.name(), "Text correction", 60));
-        job.setKind("text_review");
-        job.setStatus(Job.QUEUED);
-        job.setTotalUnits(parts.size());
-        job.setChunkSize(1);
-        job.setSeed(0);
-        job.setParamsJson(write(params));
-        job.setCreatedAt(now);
-        describe(job, request);
-        jobs.save(job);
-        for (int index = 0; index < parts.size(); index++) {
-            tasks.save(pending(job, index, index + 1, now));
-        }
-        kit.log(session, "job.created", "Job " + job.getName() + " created with " + parts.size() + " passages");
-        return job;
-    }
-
     private Job hashChain(Session session, Wire.JobRequest request, Settings prefs, LocalDateTime now) {
         if (request.totalUnits() == null || request.chunkSize() == null) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "hash chain jobs need total_units and chunk_size");
@@ -361,7 +315,6 @@ public class JobService {
             job.setStatus(Job.QUEUED);
         }
         kit.log(job.getSession(), "job.published", "Job " + job.getName() + " is available to contributors");
-        reviews.jobPublished(job.getSession(), job.getName());
         kit.publish(job.getSession().getId(), "jobs");
         return view(job);
     }
@@ -401,23 +354,54 @@ public class JobService {
         return view(job);
     }
 
+    private Job recordReview(Session session, Wire.JobRequest request, Settings prefs, LocalDateTime now) {
+        List<String> records = request.records() == null ? List.of() : request.records().stream()
+                .filter(item -> item != null && !item.isBlank())
+                .map(String::trim)
+                .toList();
+        if (records.isEmpty()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "record review jobs need at least one text record");
+        }
+        if (records.size() > prefs.getMaxTasksPerJob()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "too many records for one job");
+        }
+        Map<String, Object> params = new LinkedHashMap<>();
+        params.put("records", records);
+        params.put("instructions", request.summary() == null || request.summary().isBlank()
+                ? "Read the assigned record. Correct typos or unclear wording, then submit."
+                : request.summary().trim());
+        Job job = new Job();
+        job.setId(kit.newId());
+        job.setSession(session);
+        job.setName(kit.cleanName(request.name(), "Record review", 60));
+        job.setKind("record_review");
+        job.setStatus(Job.QUEUED);
+        job.setTotalUnits(records.size());
+        job.setChunkSize(1);
+        job.setSeed(0);
+        job.setParamsJson(write(params));
+        job.setCreatedAt(now);
+        describe(job, request);
+        jobs.save(job);
+        for (int index = 0; index < records.size(); index++) {
+            tasks.save(pending(job, index, index + 1, now));
+        }
+        kit.log(session, "job.created", "Job " + job.getName() + " created with " + records.size() + " review tasks");
+        return job;
+    }
+
     private void describe(Job job, Wire.JobRequest request) {
         Workloads.Spec spec = Workloads.requireExecutable(job.getKind());
         boolean publish = request.publish() == null || request.publish();
         job.setCategory(spec.category());
+        job.setWorkMode(spec.workMode());
+        if (request.workMode() != null && !request.workMode().isBlank() && !request.workMode().equals(spec.workMode())) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "This workload only supports the " + spec.workMode() + " work mode.");
+        }
         job.setSummary(request.summary() == null ? "" : request.summary().trim());
         job.setPublished(publish);
         job.setPaused(false);
         job.setWorkloadVersion(spec.version());
-        String mode = request.workMode() == null || request.workMode().isBlank() ? "automatic" : request.workMode();
-        if ("text_review".equals(job.getKind())) {
-            mode = "human";
-        } else if ("human".equals(mode)) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "This workload runs automatically in the browser.");
-        } else if (!"automatic".equals(mode)) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "unsupported work mode");
-        }
-        job.setWorkMode(mode);
         if (!publish) {
             job.setStatus(Job.DRAFT);
         }

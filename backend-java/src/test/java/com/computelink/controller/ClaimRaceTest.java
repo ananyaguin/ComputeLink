@@ -217,6 +217,13 @@ class ClaimRaceTest {
                 WHERE w.session_id = ?
                 """, sessionId);
         jdbc.update("""
+                DELETE ra FROM review_actions ra
+                JOIN submissions s ON s.id = ra.submission_id
+                WHERE s.session_id = ?
+                """, sessionId);
+        jdbc.update("DELETE FROM submissions WHERE session_id = ?", sessionId);
+        jdbc.update("DELETE FROM notifications WHERE session_id = ?", sessionId);
+        jdbc.update("""
                 DELETE g FROM job_grants g
                 JOIN jobs j ON j.id = g.job_id
                 WHERE j.session_id = ?

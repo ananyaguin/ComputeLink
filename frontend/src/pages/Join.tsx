@@ -1,23 +1,19 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { ApiError, api } from "../api";
 import {
-  CLOSED_PAGE,
   canClaimWork,
   connectionLabel,
   connectionState,
   headline,
-  headlineLabel,
   restoreAction,
   resumeFrom,
   workState,
-  type Headline,
 } from "../contributor";
 import { readDevice, type DeviceInfo } from "../device";
 import { formatMs, shortId } from "../format";
 import { clearCheckpoint, drainResults, loadCheckpoint, queueResult, saveCheckpoint, syncCheckpoint } from "../offline";
 import { Cancelled, runHashChain, runMandelbrot, runSumSquares } from "../runTask";
 import { openSocket, type SocketState } from "../socket";
-import { sessionLabel } from "../status";
 import {
   clearAccount,
   clearTask,
@@ -32,6 +28,7 @@ import {
   type WorkerCreds,
 } from "../storage";
 import type { ClaimedTask, JoinInfo, JoinResult, Membership, Offer, SessionStatus, WorkItem, WorkerStatus } from "../types";
+import { ContributorWorkspace } from "../contributor/Workspace";
 import { AccountForm } from "./AccountForm";
 import { Button, Field, Mark, inputClass } from "../ui";
 
@@ -78,6 +75,7 @@ export function Join({ sessionId: routeSessionId, token }: { sessionId: string; 
   const onlineRef = useRef(online);
   onlineRef.current = online;
   const ctrl = useRef<{ pause: () => Promise<void>; resume: () => Promise<void>; leave: () => Promise<void> } | null>(null);
+  const humanDone = useRef<(() => void) | null>(null);
   const rotations = useRef(0);
 
   useEffect(() => {
@@ -308,18 +306,33 @@ export function Join({ sessionId: routeSessionId, token }: { sessionId: string; 
     };
 
     const execute = async (task: ClaimedTask) => {
-      if (task.kind !== "hash_chain" && task.kind !== "mandelbrot" && task.kind !== "sum_squares") {
+      const human = task.kind === "record_review" || task.work_mode === "human";
+      if (!human && task.kind !== "hash_chain" && task.kind !== "mandelbrot" && task.kind !== "sum_squares") {
         await api.release(task, active.workerId, active.workerToken);
         state.paused = true;
         setParticipation("paused");
         await api.pause(active.workerId, active.workerToken);
-        throw new Error("Stopped. This page only runs the built-in hash chain, sum of squares, and Mandelbrot tiles.");
+        throw new Error("Stopped. This page only runs built-in automatic workloads and record review.");
       }
       state.held.push(task);
       await saveCheckpoint(active.workerId, task);
       if (alive) {
         setCurrent(task);
         setFraction(task.checkpoint_step ? Math.min(1, (task.checkpoint_step - task.start) / Math.max(1, task.end - task.start)) : 0);
+      }
+      if (human) {
+        push(`Opened human-assisted task ${shortId(task.task_id)}. Edit and submit in the workspace.`);
+        await new Promise<void>((resolve) => {
+          humanDone.current = () => {
+            humanDone.current = null;
+            resolve();
+          };
+        });
+        state.held = state.held.filter((item) => item.task_id !== task.task_id);
+        clearTask(active.workerId);
+        await clearCheckpoint(active.workerId);
+        if (alive) setCurrent(null);
+        return;
       }
       let finished = false;
       try {
@@ -709,55 +722,67 @@ export function Join({ sessionId: routeSessionId, token }: { sessionId: string; 
     const status = headline(workState(workerStatus, current != null), connection);
     const device = readDevice();
     return (
-      <Shell wide>
-        <ContributorDashboard
-          contributor={creds.displayName}
-          email={account.email}
-          sessionName={info?.name ?? `Session ${shortId(sessionId)}`}
-          sessionStatus={sessionStatus}
-          status={status}
-          connection={connectionLabel(connection)}
-          online={online}
-          current={current}
-          fraction={fraction}
-          completed={completed}
-          activity={activity}
-          prefs={prefs}
-          participation={participation}
-          error={error}
-          heartbeatAt={heartbeatAt}
-          benchmarkMs={benchmarkMs}
-          device={device}
-          creds={creds}
-          offers={offers}
-          history={history}
-          onOffer={(action, jobId) => void changeOffer(action, jobId)}
-          onLogout={() => {
-            const userToken = account.token;
-            void api.logout(userToken).finally(() => {
-              clearAccount();
-              setAccount(null);
-              setCreds(null);
-            });
-          }}
-          onPrefs={(next) => {
-            saveWorkerPrefs(next);
-            setPrefs(next);
-            if (next.gpu !== prefs.gpu) {
-              void api
-                .capabilities(creds.workerId, creds.workerToken, { gpu_available: next.gpu && "gpu" in navigator })
-                .catch(() => undefined);
-            }
-          }}
-          onPause={() => void ctrl.current?.pause()}
-          onResume={() => void ctrl.current?.resume()}
-          onLeave={() => {
-            if (window.confirm("Leave this session? You will stop computing. Opening this invitation again will ask you to join before you can participate.")) {
-              void ctrl.current?.leave();
-            }
-          }}
-        />
-      </Shell>
+      <ContributorWorkspace
+        contributor={creds.displayName}
+        email={account.email}
+        userToken={account.token}
+        sessionId={sessionId}
+        sessionName={info?.name ?? `Session ${shortId(sessionId)}`}
+        sessionStatus={sessionStatus}
+        status={status}
+        connection={connectionLabel(connection)}
+        online={online}
+        current={current}
+        fraction={fraction}
+        completed={completed}
+        activity={activity}
+        prefs={prefs}
+        participation={participation}
+        error={error}
+        heartbeatAt={heartbeatAt}
+        benchmarkMs={benchmarkMs}
+        device={device}
+        creds={creds}
+        offers={offers}
+        history={history}
+        onOffer={(action, jobId) => void changeOffer(action, jobId)}
+        onHumanSubmit={async (task, text, notes) => {
+          const started = Date.now();
+          const ack = await api.humanResult(task, creds.workerId, creds.workerToken, text, Date.now() - started, notes);
+          setActivity((rows) => [
+            ack.valid
+              ? `Submitted human work for ${shortId(task.task_id)}. Awaiting owner review.`
+              : `Human submission rejected: ${ack.reason}`,
+            ...rows,
+          ].slice(0, 12));
+          void api.workHistory(creds.workerId, creds.workerToken).then(setHistory).catch(() => undefined);
+          humanDone.current?.();
+        }}
+        onLogout={() => {
+          const userToken = account.token;
+          void api.logout(userToken).finally(() => {
+            clearAccount();
+            setAccount(null);
+            setCreds(null);
+          });
+        }}
+        onPrefs={(next) => {
+          saveWorkerPrefs(next);
+          setPrefs(next);
+          if (next.gpu !== prefs.gpu) {
+            void api
+              .capabilities(creds.workerId, creds.workerToken, { gpu_available: next.gpu && "gpu" in navigator })
+              .catch(() => undefined);
+          }
+        }}
+        onPause={() => void ctrl.current?.pause()}
+        onResume={() => void ctrl.current?.resume()}
+        onLeave={() => {
+          if (window.confirm("Leave this session? You will stop computing. Opening this invitation again will ask you to join before you can participate.")) {
+            void ctrl.current?.leave();
+          }
+        }}
+      />
     );
   }
 
@@ -849,205 +874,6 @@ function workerCreds(sessionId: string, joined: JoinResult, device: DeviceInfo, 
   };
 }
 
-function ContributorDashboard({
-  contributor,
-  email,
-  sessionName,
-  sessionStatus,
-  status,
-  connection,
-  online,
-  current,
-  fraction,
-  completed,
-  activity,
-  prefs,
-  participation,
-  error,
-  heartbeatAt,
-  benchmarkMs,
-  device,
-  creds,
-  offers,
-  history,
-  onOffer,
-  onLogout,
-  onPrefs,
-  onPause,
-  onResume,
-  onLeave,
-}: {
-  contributor: string;
-  email: string;
-  sessionName: string;
-  sessionStatus: SessionStatus;
-  status: Headline;
-  connection: string;
-  online: boolean;
-  current: ClaimedTask | null;
-  fraction: number;
-  completed: number;
-  activity: string[];
-  prefs: { gpu: boolean; background: boolean };
-  participation: Participation;
-  error: string;
-  heartbeatAt: string;
-  benchmarkMs: number | null;
-  device: DeviceInfo;
-  creds: WorkerCreds;
-  offers: Offer[];
-  history: WorkItem[];
-  onOffer: (action: "accept" | "start" | "stop", jobId: string) => void;
-  onLogout: () => void;
-  onPrefs: (next: { gpu: boolean; background: boolean }) => void;
-  onPause: () => void;
-  onResume: () => void;
-  onLeave: () => void;
-}) {
-  const percent = Math.max(0, Math.min(100, Math.round(fraction * 100)));
-  return (
-    <div data-testid="contributor-dashboard" className="grid min-w-0 gap-4">
-      <section className="min-w-0 rounded-2xl border border-line bg-card/90 p-4 sm:p-5">
-        <p className="text-sm text-muted">Contributor</p>
-        <h2 className="mt-1 text-2xl font-semibold tracking-tight break-words">{contributor}</h2>
-        <p className="mt-1 text-lg break-words">{sessionName}</p>
-        <div className="mt-3 flex flex-wrap items-center gap-2">
-          <span data-testid="contributor-status" className={`inline-flex items-center rounded-full px-2.5 py-1 text-sm font-medium ${statusTone(status)}`}>
-            {headlineLabel(status)}
-          </span>
-          <span className="text-sm text-muted">Connection · {connection}</span>
-          <span className="text-sm text-muted">Session · {sessionLabel(sessionStatus)}</span>
-        </div>
-        <p className="mt-3 text-sm leading-6 text-muted">{sessionNote(sessionStatus)}</p>
-        <p className="mt-2 text-sm text-muted">
-          {email}
-          <button type="button" className="ml-3 underline" onClick={onLogout}>
-            Log out
-          </button>
-        </p>
-      </section>
-
-      <OfferList offers={offers} mode="act" onOffer={onOffer} />
-
-      <section className="min-w-0 rounded-2xl border border-line bg-card/90 p-4 sm:p-5">
-        <h3 className="text-sm font-semibold">My current work</h3>
-        {current ? (
-          <CurrentWork current={current} fraction={fraction} percent={percent} offer={offers.find((row) => row.job_id === current.job_id) ?? null} />
-        ) : (
-          <p className="mt-2 text-base text-muted">
-            {participation === "paused" ? "Computing is paused. No new tasks will be claimed." : "Waiting for work."}
-          </p>
-        )}
-        <p className="mt-3 text-sm leading-6 text-muted">
-          {online
-            ? "New tasks are claimed only after you accept a job and press Start contributing."
-            : "Offline. New tasks stay with the coordinator. Work already assigned can keep a local checkpoint."}{" "}
-          {CLOSED_PAGE}
-        </p>
-      </section>
-
-      <section className="min-w-0 rounded-2xl border border-line bg-card/90 p-4 sm:p-5">
-        <h3 className="text-sm font-semibold">Work history</h3>
-        {history.length === 0 ? (
-          <p className="mt-2 text-sm text-muted">No assigned tasks yet.</p>
-        ) : (
-          <ul className="mt-3 space-y-2">
-            {history.map((item) => (
-              <li key={`${item.task_id}-${item.attempt_number}`} className="min-w-0 text-sm leading-6">
-                <span className="font-medium">{workLabel(item.status, item.attempt_number)}</span>
-                <span className="text-muted"> · {item.job_name} · {item.kind === "mandelbrot" ? `tile ${item.start}` : `${item.start.toLocaleString()}–${item.end.toLocaleString()}`}</span>
-                <span className="block text-muted">Attempt {item.attempt_number}{item.result_valid == null ? "" : item.result_valid ? " · Java verified" : " · Java rejected"}</span>
-              </li>
-            ))}
-          </ul>
-        )}
-      </section>
-
-      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
-        <Metric label="Completed tasks" value={String(completed)} />
-        <Metric label="Verified contributions" value={String(completed)} />
-        <Metric label="Connection" value={connection} />
-      </div>
-
-      <section className="min-w-0 rounded-2xl border border-line bg-card/90 p-4 sm:p-5">
-        <h3 className="text-sm font-semibold">Device contribution</h3>
-        <div className="mt-3 space-y-3 text-sm leading-6">
-          <label className="flex items-start gap-2">
-            <input
-              className="mt-1"
-              type="checkbox"
-              checked={prefs.gpu}
-              onChange={(event) => onPrefs({ ...prefs, gpu: event.target.checked })}
-            />
-            <span>Allow a WebGPU attempt on small sum-of-squares tasks</span>
-          </label>
-          <label className="flex items-start gap-2">
-            <input
-              className="mt-1"
-              type="checkbox"
-              checked={prefs.background}
-              onChange={(event) => onPrefs({ ...prefs, background: event.target.checked })}
-            />
-            <span>Keep claiming tasks for jobs you already started, even when this tab is in the background. This does not accept a job.</span>
-          </label>
-        </div>
-        <div className="mt-4 flex flex-col gap-2 sm:flex-row">
-          {participation === "paused" ? (
-            <Button className="min-h-11 flex-1" onClick={onResume}>
-              Resume computing
-            </Button>
-          ) : (
-            <Button tone="warn" className="min-h-11 flex-1" onClick={onPause}>
-              Pause computing
-            </Button>
-          )}
-          <Button tone="ghost" className="min-h-11 flex-1" onClick={onLeave}>
-            Leave session
-          </Button>
-        </div>
-        {error ? (
-          <p role="alert" className="mt-3 text-sm text-bad">
-            {error}
-          </p>
-        ) : null}
-      </section>
-
-      <section className="min-w-0 rounded-2xl border border-line bg-card/90 p-4 sm:p-5">
-        <h3 className="text-sm font-semibold">Recent activity</h3>
-        {activity.length === 0 ? (
-          <p className="mt-2 text-sm text-muted">No activity yet.</p>
-        ) : (
-          <ul className="mt-2 space-y-2 text-sm leading-6 text-muted">
-            {activity.map((line, index) => (
-              <li key={`${line}-${index}`} className="break-words">
-                {line}
-              </li>
-            ))}
-          </ul>
-        )}
-      </section>
-
-      <details className="min-w-0 rounded-2xl border border-line bg-card/90 p-4 sm:p-5">
-        <summary className="cursor-pointer text-base font-semibold">Advanced Device Diagnostics</summary>
-        <p className="mt-3 text-sm leading-6 text-muted">
-          Logical processors are a browser report, not CPU utilisation. A memory figure is a browser hint, not free RAM.
-        </p>
-        <dl className="mt-3 grid gap-3 text-sm sm:grid-cols-2">
-          <Diag label="Logical processors" value={device.hardware_concurrency == null ? "Not reported" : String(device.hardware_concurrency)} />
-          <Diag label="Browser" value={device.browser || creds.browser || "Not reported"} />
-          <Diag label="Device type estimate" value={device.device_type} />
-          <Diag label="WebGPU" value={"gpu" in navigator ? "Available in this browser" : "Not available"} />
-          <Diag label="Benchmark" value={benchmarkMs == null ? "Not stored" : formatMs(benchmarkMs)} />
-          <Diag label="Last heartbeat" value={heartbeatAt || "Waiting"} />
-          <Diag label="Connection" value={connection} />
-          <Diag label="GPU attempt" value={prefs.gpu ? "Allowed. CPU is used if it does not match." : "Off"} />
-          {device.device_memory_gb == null ? null : <Diag label="Device memory hint" value={`${device.device_memory_gb} GB`} />}
-        </dl>
-      </details>
-    </div>
-  );
-}
-
 const EMPTY_JOBS = "No computational work is available in this session yet. The owner has not published a job for contributors.";
 
 function OfferList({
@@ -1066,7 +892,9 @@ function OfferList({
     <div className="grid gap-3">
       {offers.map((offer) => (
         <section key={offer.job_id} className="min-w-0 rounded-2xl border border-line bg-card/90 p-4 sm:p-5">
-          <p className="text-sm text-muted">{offer.project_name} · {offer.category_label}</p>
+          <p className="text-sm text-muted">
+            {offer.project_name} · {offer.category_label} · {offer.work_mode ?? "automatic"}
+          </p>
           <h3 className="mt-1 text-lg font-semibold break-words">{offer.job_name}</h3>
           <p className="mt-2 text-sm leading-6">{offer.explanation}</p>
           <dl className="mt-3 grid gap-2 text-sm leading-6">
@@ -1109,147 +937,6 @@ function OfferList({
           )}
         </section>
       ))}
-    </div>
-  );
-}
-
-function CurrentWork({
-  current,
-  fraction,
-  percent,
-  offer,
-}: {
-  current: ClaimedTask;
-  fraction: number;
-  percent: number;
-  offer: Offer | null;
-}) {
-  const span = Math.max(1, current.end - current.start);
-  const done = Math.min(span, Math.max(0, Math.round(fraction * span)));
-  const measurable = current.kind === "hash_chain" || current.kind === "sum_squares";
-  return (
-    <dl className="mt-3 grid gap-2 text-sm leading-6">
-      <div><dt className="text-muted">Project and job</dt><dd className="break-words">{offer ? `${offer.project_name} · ${offer.job_name}` : current.job_id}</dd></div>
-      <div><dt className="text-muted">Category</dt><dd>{offer?.category_label ?? current.kind}</dd></div>
-      <div><dt className="text-muted">Task</dt><dd className="break-all">{current.task_id}</dd></div>
-      <div><dt className="text-muted">Job</dt><dd className="break-all">{current.job_id}</dd></div>
-      <div><dt className="text-muted">Assigned portion</dt><dd>{taskTitle(current)}</dd></div>
-      <div><dt className="text-muted">Attempt</dt><dd>{current.attempt_number}</dd></div>
-      <div><dt className="text-muted">Lease until</dt><dd>{current.lease_expires_at}</dd></div>
-      {measurable ? (
-        <div>
-          <dt className="text-muted">Progress from the running task</dt>
-          <dd>
-            {done.toLocaleString()} of {span.toLocaleString()} units · {percent}% · {(span - done).toLocaleString()} remaining
-          </dd>
-        </div>
-      ) : (
-        <div>
-          <dt className="text-muted">Execution state</dt>
-          <dd>{fraction > 0 ? `Tile renderer reported ${percent}%.` : "Tile assigned. The renderer has not reported progress yet. An interrupted tile restarts."}</dd>
-        </div>
-      )}
-      {measurable && fraction > 0 ? (
-        <div className="h-2 overflow-hidden rounded-full bg-ink" role="progressbar" aria-valuenow={percent} aria-valuemin={0} aria-valuemax={100}>
-          <div className="h-full rounded-full bg-accent" style={{ width: `${percent}%` }} />
-        </div>
-      ) : null}
-      <div><dt className="text-muted">Checkpoint</dt><dd>{checkpointNote(current)}</dd></div>
-    </dl>
-  );
-}
-
-function workLabel(status: string, attempt: number): string {
-  switch (status) {
-    case "assigned":
-      return attempt > 1 ? "Reassigned" : "Assigned";
-    case "running":
-      return "Running";
-    case "completed":
-      return "Verified";
-    case "rejected":
-      return "Failed";
-    case "expired":
-      return "Reassigned";
-    default:
-      return status;
-  }
-}
-
-function sessionNote(status: SessionStatus): string {
-  switch (status) {
-    case "created":
-      return "The owner has not started this session. You stay joined.";
-    case "active":
-      return "This session is active.";
-    case "paused":
-      return "The session is paused. This page will not claim new tasks.";
-    case "completed":
-      return "This session is completed.";
-    case "stopped":
-      return "This session is stopped. This page will not claim new tasks.";
-    default: {
-      const unexpected: never = status;
-      return unexpected;
-    }
-  }
-}
-
-function taskTitle(task: ClaimedTask): string {
-  if (task.kind === "mandelbrot") {
-    return `Mandelbrot tile ${task.x0 ?? 0}, ${task.y0 ?? 0}`;
-  }
-  if (task.kind === "sum_squares") {
-    return `Sum of squares ${task.start.toLocaleString()}–${task.end.toLocaleString()}`;
-  }
-  if (task.kind === "hash_chain") {
-    return `Hash chain ${task.start.toLocaleString()}–${task.end.toLocaleString()}`;
-  }
-  return task.kind;
-}
-
-function checkpointNote(task: ClaimedTask): string {
-  if (task.kind === "mandelbrot") return "This tile restarts if the connection drops. It does not resume mid-tile.";
-  if (task.checkpoint_step == null) return "No checkpoint on this task yet.";
-  return `Checkpoint saved at step ${task.checkpoint_step.toLocaleString()}.`;
-}
-
-function statusTone(status: Headline): string {
-  switch (status) {
-    case "online":
-    case "waiting":
-      return "bg-ok/15 text-ok";
-    case "executing":
-      return "bg-cyan/15 text-cyan";
-    case "connecting":
-    case "syncing":
-    case "paused":
-      return "bg-warn/15 text-warn";
-    case "disconnected":
-      return "bg-bad/15 text-bad";
-    case "left":
-      return "bg-white/10 text-muted";
-    default: {
-      const unexpected: never = status;
-      return unexpected;
-    }
-  }
-}
-
-function Metric({ label, value }: { label: string; value: string }) {
-  return (
-    <div className="min-w-0 rounded-2xl border border-line bg-card/90 px-3 py-3 sm:px-4">
-      <p className="text-sm text-muted">{label}</p>
-      <p className="mt-1 truncate text-xl font-semibold tabular-nums">{value}</p>
-    </div>
-  );
-}
-
-function Diag({ label, value }: { label: string; value: string }) {
-  return (
-    <div className="min-w-0">
-      <dt className="text-sm text-muted">{label}</dt>
-      <dd className="mt-1 break-words">{value}</dd>
     </div>
   );
 }

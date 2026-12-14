@@ -53,6 +53,9 @@ public class Job {
     @JoinColumn(name = "project_id")
     private Project project;
 
+    @Column(name = "work_mode", nullable = false, length = 24)
+    private String workMode = "automatic";
+
     @Column(nullable = false, length = 40)
     private String category = "mathematical";
 
@@ -67,9 +70,6 @@ public class Job {
 
     @Column(name = "workload_version", nullable = false, length = 16)
     private String workloadVersion = "1";
-
-    @Column(name = "work_mode", nullable = false, length = 16)
-    private String workMode = "automatic";
 
     @JdbcTypeCode(SqlTypes.LONGVARCHAR)
     @Column(name = "requirements_json")
@@ -196,6 +196,14 @@ public class Job {
         this.project = project;
     }
 
+    public String getWorkMode() {
+        return workMode;
+    }
+
+    public void setWorkMode(String workMode) {
+        this.workMode = workMode;
+    }
+
     public String getCategory() {
         return category;
     }
@@ -234,14 +242,6 @@ public class Job {
 
     public void setWorkloadVersion(String workloadVersion) {
         this.workloadVersion = workloadVersion;
-    }
-
-    public String getWorkMode() {
-        return workMode;
-    }
-
-    public void setWorkMode(String workMode) {
-        this.workMode = workMode;
     }
 
     public String getRequirementsJson() {

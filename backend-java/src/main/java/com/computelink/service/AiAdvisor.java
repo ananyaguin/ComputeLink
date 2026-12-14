@@ -1,6 +1,7 @@
 package com.computelink.service;
 
 import com.computelink.domain.Worker;
+import com.computelink.dto.Wire;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.net.URI;
@@ -70,6 +71,33 @@ public class AiAdvisor {
         } catch (Exception exception) {
             log.info("prediction service unavailable");
             throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "prediction service unavailable");
+        }
+    }
+
+    public Wire.AssessmentView assessDevice(Worker worker, String kind, int units) {
+        try {
+            Map<String, Object> body = workerRow(worker, available(worker), 0);
+            HttpRequest request = post("/v1/workers/suitability", json.writeValueAsString(body), Duration.ofMillis(300)).build();
+            HttpResponse<String> response = http.send(request, HttpResponse.BodyHandlers.ofString());
+            if (response.statusCode() != 200) {
+                return null;
+            }
+            JsonNode root = json.readTree(response.body());
+            Double suitability = number(root.get("suitability"));
+            String reason = text(root.get("reason"));
+            boolean suitable = suitability != null && suitability >= 0.45;
+            return new Wire.AssessmentView(
+                    suitable,
+                    reason == null ? (suitable ? "Prediction service marked this device as suitable." : "Prediction service marked this device as a weak fit.") : reason,
+                    "Suitability score from the prediction service: " + (suitability == null ? "n/a" : suitability),
+                    units <= 0 ? "Use the published task size." : "About " + units + " units per task.",
+                    "Duration prediction is available when measured history has been trained.",
+                    suitable ? "" : "Consider a lighter job or a different device.",
+                    "python"
+            );
+        } catch (Exception exception) {
+            log.info("prediction service unavailable");
+            return null;
         }
     }
 

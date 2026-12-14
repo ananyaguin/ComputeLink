@@ -1,25 +1,29 @@
 package com.computelink.service;
 
-import com.computelink.domain.HumanDraft;
 import com.computelink.domain.Job;
-import com.computelink.domain.Notice;
-import com.computelink.domain.ReviewEvent;
-import com.computelink.domain.Session;
+import com.computelink.domain.Notification;
+import com.computelink.domain.ReviewAction;
 import com.computelink.domain.SessionMember;
 import com.computelink.domain.Submission;
 import com.computelink.domain.Task;
+import com.computelink.domain.TaskResult;
 import com.computelink.domain.User;
 import com.computelink.domain.Worker;
 import com.computelink.dto.Wire;
-import com.computelink.repository.HumanDraftRepository;
-import com.computelink.repository.NoticeRepository;
-import com.computelink.repository.ReviewEventRepository;
+import com.computelink.repository.JobRepository;
+import com.computelink.repository.NotificationRepository;
+import com.computelink.repository.ProjectRepository;
+import com.computelink.repository.ReviewActionRepository;
 import com.computelink.repository.SessionMemberRepository;
 import com.computelink.repository.SubmissionRepository;
 import com.computelink.repository.TaskRepository;
+import com.computelink.repository.TaskResultRepository;
+import com.computelink.repository.WorkerRepository;
 import java.time.LocalDateTime;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -31,269 +35,323 @@ public class ReviewService {
     private final CoordinatorKit kit;
     private final AccountService accounts;
     private final SubmissionRepository submissions;
-    private final ReviewEventRepository events;
-    private final NoticeRepository notices;
-    private final HumanDraftRepository drafts;
+    private final ReviewActionRepository actions;
+    private final NotificationRepository notifications;
+    private final JobRepository jobs;
+    private final WorkerRepository workers;
+    private final TaskResultRepository results;
     private final SessionMemberRepository members;
     private final TaskRepository tasks;
+    private final ProjectRepository projects;
 
     public ReviewService(
             CoordinatorKit kit,
             AccountService accounts,
             SubmissionRepository submissions,
-            ReviewEventRepository events,
-            NoticeRepository notices,
-            HumanDraftRepository drafts,
+            ReviewActionRepository actions,
+            NotificationRepository notifications,
+            JobRepository jobs,
+            WorkerRepository workers,
+            TaskResultRepository results,
             SessionMemberRepository members,
-            TaskRepository tasks
+            TaskRepository tasks,
+            ProjectRepository projects
     ) {
         this.kit = kit;
         this.accounts = accounts;
         this.submissions = submissions;
-        this.events = events;
-        this.notices = notices;
-        this.drafts = drafts;
+        this.actions = actions;
+        this.notifications = notifications;
+        this.jobs = jobs;
+        this.workers = workers;
+        this.results = results;
         this.members = members;
         this.tasks = tasks;
+        this.projects = projects;
     }
 
     @Transactional
-    public void record(Task task, Worker worker, String attemptId, String body) {
+    public void recordValidatedResult(Task task, TaskAttemptLike attempt, Worker worker, Job job, TaskResult stored, String notes) {
+        if (!stored.isValid()) {
+            return;
+        }
         LocalDateTime now = kit.now();
         Submission row = new Submission();
         row.setId(kit.newId());
-        row.setTask(task);
-        row.setJob(task.getJob());
-        row.setWorker(worker);
-        row.setAttemptId(attemptId);
-        row.setBody(clip(body, 20_000));
-        row.setStatus(Submission.AWAITING);
+        row.setSessionId(job.getSession().getId());
+        row.setJobId(job.getId());
+        row.setTaskId(task.getId());
+        row.setAttemptId(attempt.id());
+        row.setResultId(stored.getId());
+        row.setWorkerId(worker.getId());
+        row.setWorkMode(job.getWorkMode() == null ? "automatic" : job.getWorkMode());
+        row.setReviewStatus(Submission.AWAITING);
+        row.setValidationValid(true);
+        row.setValidationReason(stored.getReason() == null ? "" : stored.getReason());
+        row.setContributorNotes(notes == null ? "" : notes.trim());
         row.setCreatedAt(now);
         row.setUpdatedAt(now);
         submissions.save(row);
-        Session session = task.getJob().getSession();
-        tell(session, Notice.OWNER, null, "submission.awaiting", worker.getDisplayName() + " submitted task " + task.getId().substring(0, 8));
-        members.findByWorkerId(worker.getId()).ifPresent(member ->
-                tell(session, Notice.CONTRIBUTOR, member.getUser().getId(), "submission.awaiting", "Task " + task.getId().substring(0, 8) + " is waiting for the owner.")
-        );
-        kit.log(session, "submission.awaiting", "Task " + task.getId().substring(0, 8) + " is waiting for owner review");
+        writeAction(row.getId(), null, "submitted", "Contributor submitted a validated result.");
+        notifyOwners(job.getSession().getId(), "submission.awaiting", "Submission awaiting review",
+                worker.getDisplayName() + " submitted task " + task.getId().substring(0, 8) + " for " + job.getName());
+        notifyWorkerUser(worker, job.getSession().getId(), "work.submitted", "Work submitted",
+                "Your result for " + job.getName() + " is awaiting owner review.");
+        kit.publish(job.getSession().getId(), "all");
     }
 
     @Transactional(readOnly = true)
-    public List<Wire.SubmissionView> listForMaster(String sessionId, String masterToken) {
+    public List<Wire.SubmissionView> list(String sessionId, String masterToken, String status) {
         kit.requireMaster(sessionId, masterToken);
-        return submissions.findByJob_Session_IdOrderByCreatedAtDesc(sessionId).stream().map(this::view).toList();
+        List<Submission> rows = status == null || status.isBlank() || "all".equalsIgnoreCase(status)
+                ? submissions.findBySessionIdOrderByCreatedAtDesc(sessionId)
+                : submissions.findBySessionIdAndReviewStatusOrderByCreatedAtDesc(sessionId, status);
+        return rows.stream().map(this::view).toList();
     }
 
     @Transactional(readOnly = true)
-    public List<Wire.SubmissionView> listForMember(String sessionId, String userToken) {
-        User user = accounts.requireUser(userToken);
-        SessionMember member = members.findBySession_IdAndUser_Id(sessionId, user.getId())
-                .orElseThrow(() -> new ResponseStatusException(HttpStatus.FORBIDDEN, "You are not a member of this session."));
-        if (member.getWorkerId() == null) {
-            return List.of();
+    public Wire.SubmissionView get(String submissionId, String masterToken) {
+        Submission row = submissions.findById(submissionId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "submission not found"));
+        kit.requireMaster(row.getSessionId(), masterToken);
+        return view(row);
+    }
+
+    @Transactional(readOnly = true)
+    public List<Wire.SubmissionView> mine(String workerId, String workerToken) {
+        Worker worker = workers.findById(workerId == null ? "" : workerId).orElse(null);
+        if (worker == null || !kit.tokenOk(worker.getWorkerTokenHash(), workerToken)) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "invalid worker token");
         }
-        return submissions.findByWorker_IdOrderByCreatedAtDesc(member.getWorkerId()).stream()
-                .filter(row -> row.getJob().getSession().getId().equals(sessionId))
-                .map(this::view)
-                .toList();
+        return submissions.findByWorkerIdOrderByCreatedAtDesc(worker.getId()).stream().map(this::view).toList();
     }
 
     @Transactional
-    public Wire.SubmissionView decide(String submissionId, String masterToken, String action, String note) {
+    public Wire.SubmissionView review(String submissionId, String masterToken, String userToken, Wire.ReviewRequest request) {
         Submission row = submissions.findById(submissionId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "submission not found"));
-        kit.requireMaster(row.getJob().getSession().getId(), masterToken);
-        String text = note == null ? "" : note.trim();
+        kit.requireMaster(row.getSessionId(), masterToken);
+        User owner = userToken == null || userToken.isBlank() ? null : accounts.requireUser(userToken);
+        String action = request.action() == null ? "" : request.action().trim().toLowerCase(Locale.ROOT);
+        String note = request.note() == null ? "" : request.note().trim();
         LocalDateTime now = kit.now();
         switch (action) {
             case "approve" -> {
-                if (!Submission.AWAITING.equals(row.getStatus())) {
-                    throw new ResponseStatusException(HttpStatus.CONFLICT, "only a submission waiting for review can be approved");
+                if (!Submission.AWAITING.equals(row.getReviewStatus()) && !Submission.REVISION.equals(row.getReviewStatus())) {
+                    throw new ResponseStatusException(HttpStatus.CONFLICT, "This submission cannot be approved in its current state.");
                 }
-                row.setStatus(Submission.APPROVED);
-                event(row, "approved", text, now);
-                tellBoth(row, "Result approved.");
+                row.setReviewStatus(Submission.APPROVED);
+                row.setOwnerNotes(note);
+                row.setReviewedAt(now);
+                row.setReviewedBy(owner == null ? null : owner.getId());
             }
-            case "revise" -> {
-                if (text.isBlank()) {
-                    throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "feedback is required");
+            case "request_revision" -> {
+                if (note.isBlank()) {
+                    throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Revision feedback is required.");
                 }
-                if (!Submission.AWAITING.equals(row.getStatus())) {
-                    throw new ResponseStatusException(HttpStatus.CONFLICT, "this submission is not waiting for review");
+                if (!Submission.AWAITING.equals(row.getReviewStatus()) && !Submission.APPROVED.equals(row.getReviewStatus())) {
+                    throw new ResponseStatusException(HttpStatus.CONFLICT, "This submission cannot request revisions now.");
                 }
-                row.setStatus(Submission.REVISION);
-                event(row, "revision_requested", text, now);
-                reopenTask(row.getTask(), now);
-                tellBoth(row, "Changes requested.");
+                row.setReviewStatus(Submission.REVISION);
+                row.setOwnerNotes(note);
+                row.setReviewedAt(now);
+                row.setReviewedBy(owner == null ? null : owner.getId());
             }
             case "reject" -> {
-                if (text.isBlank()) {
-                    throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "a rejection reason is required");
+                if (note.isBlank()) {
+                    throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "A rejection reason is required.");
                 }
-                if (!Submission.AWAITING.equals(row.getStatus())) {
-                    throw new ResponseStatusException(HttpStatus.CONFLICT, "this submission is not waiting for review");
-                }
-                row.setStatus(Submission.REJECTED);
-                event(row, "rejected", text, now);
-                tellBoth(row, "Result rejected.");
+                row.setReviewStatus(Submission.REJECTED);
+                row.setOwnerNotes(note);
+                row.setReviewedAt(now);
+                row.setReviewedBy(owner == null ? null : owner.getId());
             }
             case "reopen" -> {
-                if (text.isBlank()) {
-                    throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "a reason is required to reopen an approval");
+                if (!Submission.APPROVED.equals(row.getReviewStatus())) {
+                    throw new ResponseStatusException(HttpStatus.CONFLICT, "Only an approved submission can be reopened.");
                 }
-                if (!Submission.APPROVED.equals(row.getStatus())) {
-                    throw new ResponseStatusException(HttpStatus.CONFLICT, "only an approved submission can be reopened");
+                if (note.isBlank()) {
+                    throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "A reopen reason is required.");
                 }
-                row.setStatus(Submission.AWAITING);
-                event(row, "reopened", text, now);
-                tellBoth(row, "Approval reopened.");
+                row.setReviewStatus(Submission.AWAITING);
+                row.setOwnerNotes(note);
+                row.setReviewedAt(now);
+                row.setReviewedBy(owner == null ? null : owner.getId());
             }
             default -> throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "unsupported review action");
         }
         row.setUpdatedAt(now);
         submissions.save(row);
-        kit.publish(row.getJob().getSession().getId(), "tasks");
+        writeAction(row.getId(), owner == null ? null : owner.getId(), action, note);
+        Worker worker = workers.findById(row.getWorkerId()).orElse(null);
+        Job job = jobs.findById(row.getJobId()).orElse(null);
+        String jobName = job == null ? "job" : job.getName();
+        if (worker != null) {
+            String title = switch (action) {
+                case "approve" -> "Result approved";
+                case "reject" -> "Result rejected";
+                case "request_revision" -> "Changes requested";
+                case "reopen" -> "Approval reopened";
+                default -> "Review updated";
+            };
+            notifyWorkerUser(worker, row.getSessionId(), "review." + action, title, note.isBlank() ? title + " for " + jobName : note);
+        }
+        kit.log(kit.requireSession(row.getSessionId()), "review." + action, "Submission " + row.getId().substring(0, 8) + " " + action);
+        kit.publish(row.getSessionId(), "all");
         return view(row);
     }
 
-    @Transactional
-    public void saveDraft(String taskId, String workerId, String body) {
-        HumanDraft draft = drafts.findByTaskIdAndWorkerId(taskId, workerId).orElseGet(HumanDraft::new);
-        draft.setTaskId(taskId);
-        draft.setWorkerId(workerId);
-        draft.setBody(clip(body, 20_000));
-        draft.setUpdatedAt(kit.now());
-        drafts.save(draft);
-    }
-
     @Transactional(readOnly = true)
-    public String draft(String taskId, String workerId) {
-        return drafts.findByTaskIdAndWorkerId(taskId, workerId).map(HumanDraft::getBody).orElse("");
-    }
-
-    @Transactional(readOnly = true)
-    public List<Wire.NoticeView> ownerNotices(String sessionId, String masterToken) {
+    public Wire.OwnerSummary ownerSummary(String sessionId, String masterToken) {
         kit.requireMaster(sessionId, masterToken);
-        return notices.findTop30BySession_IdAndAudienceOrderByCreatedAtDesc(sessionId, Notice.OWNER).stream().map(this::notice).toList();
+        int published = 0;
+        for (Job job : jobs.findBySession_IdOrderByCreatedAtDesc(sessionId)) {
+            if (job.isPublished()) {
+                published += 1;
+            }
+        }
+        int active = (int) workers.findBySession_IdOrderByJoinedAtAsc(sessionId).stream()
+                .filter(worker -> worker.getLeftAt() == null && worker.isConnected())
+                .count();
+        long awaiting = submissions.countBySessionIdAndReviewStatus(sessionId, Submission.AWAITING);
+        long approved = submissions.countBySessionIdAndReviewStatus(sessionId, Submission.APPROVED);
+        long revision = submissions.countBySessionIdAndReviewStatus(sessionId, Submission.REVISION);
+        int projectCount = (int) projects.countBySession_Id(sessionId);
+        int running = (int) tasks.countByJob_Session_IdAndStatusIn(sessionId, List.of(Task.ASSIGNED, Task.RUNNING));
+        int completed = (int) tasks.countByJob_Session_IdAndStatus(sessionId, Task.COMPLETED);
+        int failed = (int) tasks.countByJob_Session_IdAndStatus(sessionId, Task.FAILED);
+        return new Wire.OwnerSummary(
+                projectCount,
+                published,
+                active,
+                running,
+                completed,
+                (int) awaiting,
+                (int) approved,
+                failed,
+                (int) revision
+        );
     }
 
     @Transactional(readOnly = true)
-    public List<Wire.NoticeView> contributorNotices(String sessionId, String userToken) {
+    public List<Wire.NotificationView> notifications(String userToken) {
         User user = accounts.requireUser(userToken);
-        return notices.findTop30BySession_IdAndAudienceAndUserIdOrderByCreatedAtDesc(sessionId, Notice.CONTRIBUTOR, user.getId())
-                .stream()
-                .map(this::notice)
+        return notifications.findByUserIdOrderByCreatedAtDesc(user.getId(), PageRequest.of(0, 40)).stream()
+                .map(row -> new Wire.NotificationView(
+                        row.getId(),
+                        row.getKind(),
+                        row.getTitle(),
+                        row.getBody(),
+                        row.getSessionId(),
+                        kit.iso(row.getCreatedAt()),
+                        row.getReadAt() != null
+                ))
                 .toList();
     }
 
     @Transactional
-    @Transactional
-    public void jobPublished(Session session, String jobName) {
-        tell(session, Notice.OWNER, null, "job.published", jobName + " is available to contributors.");
-        for (SessionMember member : members.findBySession_IdOrderByCreatedAtAsc(session.getId())) {
-            if (member.getRemovedAt() != null || !SessionMember.CONTRIBUTOR.equals(member.getRole())) {
-                continue;
-            }
-            tell(session, Notice.CONTRIBUTOR, member.getUser().getId(), "job.published", jobName + " is available.");
+    public void markRead(String notificationId, String userToken) {
+        User user = accounts.requireUser(userToken);
+        Notification row = notifications.findById(notificationId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "notification not found"));
+        if (!row.getUserId().equals(user.getId())) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "notification belongs to another account");
         }
+        row.setReadAt(kit.now());
     }
 
-    public void tell(Session session, String audience, String userId, String kind, String message) {
-        Notice notice = new Notice();
-        notice.setSession(session);
-        notice.setAudience(audience);
-        notice.setUserId(userId);
-        notice.setKind(kind);
-        notice.setMessage(clip(message, 300));
-        notice.setCreatedAt(kit.now());
-        notices.save(notice);
+    public String reviewStatusForResult(String resultId) {
+        return submissions.findByResultId(resultId).map(Submission::getReviewStatus).orElse(null);
     }
 
-    @Transactional(readOnly = true)
-    public Wire.AssistantView ask(String sessionId, String masterToken, String question) {
-        kit.requireMaster(sessionId, masterToken);
-        String asked = question == null ? "" : question.toLowerCase(Locale.ROOT);
-        List<Submission> rows = submissions.findByJob_Session_IdOrderByCreatedAtDesc(sessionId);
-        long waiting = rows.stream().filter(row -> Submission.AWAITING.equals(row.getStatus())).count();
-        long approved = rows.stream().filter(row -> Submission.APPROVED.equals(row.getStatus())).count();
-        String answer;
-        if (asked.contains("approv") || asked.contains("review") || asked.contains("await")) {
-            answer = waiting + " submission" + (waiting == 1 ? "" : "s") + " await review. " + approved + " are approved. Java validation is not owner approval.";
-        } else if (asked.contains("fail")) {
-            answer = "Failed tasks stay in Task Distribution. A failed checksum is not sent to the review queue.";
-        } else if (asked.contains("divid") || asked.contains("partition") || asked.contains("split")) {
-            answer = "Hash chain and sum of squares split on the step count. Mandelbrot splits into tiles. Text correction splits on blank lines. There is no measured speedup figure for this session.";
-        } else {
-            answer = "This session has " + rows.size() + " submissions, " + waiting + " awaiting review. Ask about approvals, failures, or how to divide a workload.";
-        }
-        List<String> evidence = rows.stream().limit(5).map(row -> row.getTask().getId()).toList();
-        return new Wire.AssistantView(
-                "Operational assistant. No language model is configured.",
-                answer,
-                evidence
-        );
+    public long countAwaiting(String sessionId) {
+        return submissions.countBySessionIdAndReviewStatus(sessionId, Submission.AWAITING);
     }
 
-    private void reopenTask(Task task, LocalDateTime now) {
-        Task stored = tasks.lockById(task.getId()).orElse(task);
-        stored.setStatus(Task.REQUEUED);
-        stored.setAssignedWorker(null);
-        stored.setLeaseToken(null);
-        stored.setLeaseExpiresAt(null);
-        stored.setCompletedAt(null);
-        stored.setResultId(null);
-        kit.log(stored.getJob().getSession(), "task.requeued", "Task " + stored.getId().substring(0, 8) + " returned for revision");
-    }
-
-    private void tellBoth(Submission row, String message) {
-        Session session = row.getJob().getSession();
-        tell(session, Notice.OWNER, null, "review." + row.getStatus(), message + " Task " + row.getTask().getId().substring(0, 8));
-        members.findByWorkerId(row.getWorker().getId()).ifPresent(member ->
-                tell(session, Notice.CONTRIBUTOR, member.getUser().getId(), "review." + row.getStatus(), message)
-        );
-    }
-
-    private void event(Submission row, String action, String note, LocalDateTime now) {
-        ReviewEvent event = new ReviewEvent();
-        event.setId(kit.newId());
-        event.setSubmission(row);
-        event.setAction(action);
-        event.setNote(clip(note, 500));
-        event.setCreatedAt(now);
-        events.save(event);
-        kit.log(row.getJob().getSession(), "review." + action, "Submission " + row.getId().substring(0, 8) + " " + action);
+    public long countForWorker(String workerId, String status) {
+        return submissions.countByWorkerIdAndReviewStatus(workerId, status);
     }
 
     private Wire.SubmissionView view(Submission row) {
-        List<Wire.ReviewEventView> history = events.findBySubmission_IdOrderByCreatedAtAsc(row.getId()).stream()
-                .map(event -> new Wire.ReviewEventView(event.getAction(), event.getNote(), kit.iso(event.getCreatedAt())))
+        Job job = jobs.findById(row.getJobId()).orElse(null);
+        Worker worker = workers.findById(row.getWorkerId()).orElse(null);
+        TaskResult result = results.findById(row.getResultId()).orElse(null);
+        String payload = result == null || result.getPayload() == null ? null : clip(result.getPayload(), 400);
+        List<Wire.ReviewActionView> history = actions.findBySubmissionIdOrderByCreatedAtAsc(row.getId()).stream()
+                .map(item -> new Wire.ReviewActionView(item.getId(), item.getAction(), item.getNote(), item.getActorUserId(), kit.iso(item.getCreatedAt())))
                 .toList();
         return new Wire.SubmissionView(
                 row.getId(),
-                row.getTask().getId(),
-                row.getJob().getId(),
-                row.getJob().getName(),
-                row.getJob().getKind(),
-                row.getJob().getWorkMode(),
-                row.getWorker().getId(),
-                row.getWorker().getDisplayName(),
-                row.getStatus(),
-                row.getBody(),
+                row.getSessionId(),
+                row.getJobId(),
+                job == null ? "" : job.getName(),
+                row.getTaskId(),
+                row.getAttemptId(),
+                row.getResultId(),
+                row.getWorkerId(),
+                worker == null ? "" : worker.getDisplayName(),
+                row.getWorkMode(),
+                job == null ? "" : job.getKind(),
+                row.getReviewStatus(),
+                row.isValidationValid(),
+                row.getValidationReason(),
+                row.getContributorNotes(),
+                row.getOwnerNotes(),
+                result == null ? null : result.getValue(),
+                payload,
                 kit.iso(row.getCreatedAt()),
+                kit.iso(row.getReviewedAt()),
                 history
         );
     }
 
-    private Wire.NoticeView notice(Notice notice) {
-        return new Wire.NoticeView(notice.getId(), notice.getKind(), notice.getMessage(), kit.iso(notice.getCreatedAt()), notice.getReadAt() != null);
+    private void writeAction(String submissionId, String actor, String action, String note) {
+        ReviewAction row = new ReviewAction();
+        row.setId(kit.newId());
+        row.setSubmissionId(submissionId);
+        row.setActorUserId(actor);
+        row.setAction(action);
+        row.setNote(note == null ? "" : note);
+        row.setCreatedAt(kit.now());
+        actions.save(row);
+    }
+
+    private void notifyOwners(String sessionId, String kind, String title, String body) {
+        for (SessionMember member : members.findBySession_IdOrderByCreatedAtAsc(sessionId)) {
+            if (SessionMember.OWNER.equals(member.getRole()) && member.getRemovedAt() == null) {
+                push(member.getUser().getId(), sessionId, kind, title, body);
+            }
+        }
+    }
+
+    private void notifyWorkerUser(Worker worker, String sessionId, String kind, String title, String body) {
+        for (SessionMember member : members.findBySession_IdOrderByCreatedAtAsc(sessionId)) {
+            if (worker.getId().equals(member.getWorkerId()) && member.getRemovedAt() == null) {
+                push(member.getUser().getId(), sessionId, kind, title, body);
+            }
+        }
+    }
+
+    private void push(String userId, String sessionId, String kind, String title, String body) {
+        Notification row = new Notification();
+        row.setId(kit.newId());
+        row.setUserId(userId);
+        row.setSessionId(sessionId);
+        row.setKind(kind);
+        row.setTitle(clip(title, 120));
+        row.setBody(clip(body, 500));
+        row.setCreatedAt(kit.now());
+        notifications.save(row);
     }
 
     private static String clip(String value, int limit) {
         if (value == null) {
             return "";
         }
-        String trimmed = value.trim();
-        return trimmed.length() <= limit ? trimmed : trimmed.substring(0, limit);
+        return value.length() <= limit ? value : value.substring(0, limit);
+    }
+
+    /** Narrow interface so TaskService can call without importing TaskAttempt into every path. */
+    public record TaskAttemptLike(String id) {
     }
 }

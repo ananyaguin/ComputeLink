@@ -96,8 +96,8 @@ export type Job = {
   published?: boolean;
   paused?: boolean;
   workload_version?: string;
-  work_mode?: string;
   requirements?: { min_cores?: number; min_memory_gb?: number; gpu?: boolean; estimate?: string } | null;
+  work_mode?: string;
 };
 
 export type Attempt = {
@@ -252,9 +252,8 @@ export type ClaimedTask = {
   y1?: number;
   checkpoint_step?: number;
   checkpoint_sum?: number;
-  text?: string;
-  draft?: string;
-  instructions?: string;
+  work_mode?: string;
+  input_text?: string | null;
 };
 
 export type Heartbeat = {
@@ -275,6 +274,16 @@ export type ResultAck = {
   reason: string;
 };
 
+export type Assessment = {
+  suitable: boolean;
+  summary: string;
+  resource_note: string;
+  recommended_task_size: string;
+  duration_note: string;
+  warning: string;
+  source: string;
+};
+
 export type Offer = {
   job_id: string;
   project_name: string;
@@ -282,6 +291,7 @@ export type Offer = {
   category: string;
   category_label: string;
   kind: string;
+  work_mode?: string;
   explanation: string;
   purpose: string;
   calculates: string;
@@ -301,48 +311,7 @@ export type Offer = {
   task_count: number;
   completed_tasks: number;
   status: string;
-  work_mode?: string;
-};
-
-export type Assessment = {
-  source: string;
-  suitable: boolean;
-  summary: string;
-  task_size: string;
-  gpu: string;
-  duration: string;
-  warnings: string[];
-};
-
-export type ReviewEvent = { action: string; note: string; created_at: string };
-
-export type Submission = {
-  id: string;
-  task_id: string;
-  job_id: string;
-  job_name: string;
-  kind: string;
-  work_mode: string;
-  worker_id: string;
-  contributor: string;
-  status: string;
-  body: string;
-  created_at: string;
-  history: ReviewEvent[];
-};
-
-export type Notice = {
-  id: number;
-  kind: string;
-  message: string;
-  created_at: string;
-  read: boolean;
-};
-
-export type AssistantReply = {
-  source: string;
-  answer: string;
-  evidence: string[];
+  assessment?: Assessment | null;
 };
 
 export type WorkItem = {
@@ -350,13 +319,16 @@ export type WorkItem = {
   job_id: string;
   job_name: string;
   kind: string;
+  work_mode?: string;
   status: string;
+  review_status?: string | null;
   start: number;
   end: number;
   attempt_number: number;
   started_at: string;
   finished_at: string | null;
   result_valid: boolean | null;
+  input_preview?: string | null;
 };
 
 export type WorkloadInfo = {
@@ -366,12 +338,77 @@ export type WorkloadInfo = {
   category_label: string;
   name: string;
   description: string;
+  work_mode?: string;
   executable: boolean;
   checkpoint: boolean;
   gpu: boolean;
   min_cores: number;
   fields: string[];
   unavailable_reason: string;
+};
+
+export type Submission = {
+  id: string;
+  session_id: string;
+  job_id: string;
+  job_name: string;
+  task_id: string;
+  attempt_id: string;
+  result_id: string;
+  worker_id: string;
+  worker_name: string;
+  work_mode: string;
+  kind: string;
+  review_status: string;
+  validation_valid: boolean;
+  validation_reason: string;
+  contributor_notes: string;
+  owner_notes: string;
+  result_value: number | null;
+  payload_preview: string;
+  created_at: string;
+  reviewed_at: string | null;
+  history: { id: string; action: string; note: string; actor_user_id: string | null; created_at: string }[];
+};
+
+export type NotificationItem = {
+  id: string;
+  kind: string;
+  title: string;
+  body: string;
+  session_id: string | null;
+  created_at: string;
+  read: boolean;
+};
+
+export type ContributorSummary = {
+  display_name: string;
+  email: string;
+  available_jobs: number;
+  active_contributions: number;
+  completed_tasks: number;
+  pending_reviews: number;
+  approved_submissions: number;
+  rejected_submissions: number;
+  device_status: string;
+};
+
+export type OwnerSummary = {
+  projects: number;
+  published_jobs: number;
+  active_workers: number;
+  running_tasks: number;
+  completed_tasks: number;
+  awaiting_reviews: number;
+  approved_results: number;
+  failed_tasks: number;
+  revision_requested: number;
+};
+
+export type AssistantReply = {
+  answer: string;
+  mode: string;
+  evidence: string[];
 };
 
 export type ProjectInfo = {

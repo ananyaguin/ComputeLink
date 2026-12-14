@@ -92,6 +92,22 @@ vi.mock("../api", async () => {
       release: vi.fn(async () => undefined),
       progress: vi.fn(async () => undefined),
       logout: vi.fn(async () => undefined),
+      contributorSummary: vi.fn(async () => ({
+        display_name: "Ada",
+        email: "ada@example.com",
+        available_jobs: 0,
+        active_contributions: 0,
+        completed_tasks: 0,
+        pending_reviews: 0,
+        approved_submissions: 0,
+        rejected_submissions: 0,
+        device_status: "online",
+      })),
+      mySubmissions: vi.fn(async () => []),
+      notifications: vi.fn(async () => []),
+      humanResult: vi.fn(async () => ({ valid: true, status: "ok", task_id: "t", reason: "" })),
+      saveDraft: vi.fn(async () => ({ task_id: "t", text: "", updated_at: null })),
+      loadDraft: vi.fn(async () => ({ task_id: "t", text: "", updated_at: null })),
     },
   };
 });
@@ -205,7 +221,7 @@ describe("Join invitation", () => {
       expect.objectContaining({ token: "invite-token", consent: true, contribution_limit: 1 }),
       "user-token",
     );
-    expect(screen.getByText("Lab session")).toBeTruthy();
+    expect(screen.getByText(/Lab session/)).toBeTruthy();
     expect(screen.getByTestId("contributor-dashboard")).toBeTruthy();
   });
 });
@@ -381,6 +397,7 @@ describe("Returning contributor", () => {
     storeWorker();
     activeMembership();
     render(<Join sessionId="" token="invite-token" />);
+    fireEvent.click(await screen.findByRole("button", { name: "My Device" }));
     const details = (await screen.findByText("Advanced Device Diagnostics")).closest("details");
     expect(details?.open).toBe(false);
     fireEvent.click(screen.getByText("Advanced Device Diagnostics"));
@@ -435,12 +452,14 @@ describe("Returning contributor", () => {
     vi.mocked(api.acceptJob).mockResolvedValue({ ...offer, accepted: true });
     vi.mocked(api.startJob).mockResolvedValue({ ...offer, accepted: true, contributing: true });
     render(<Join sessionId="" token="invite-token" />);
+    fireEvent.click(await screen.findByRole("button", { name: "Available Work" }));
     expect(await screen.findByText("Range scan")).toBeTruthy();
     expect(screen.queryByText("No computational work is available in this session yet. The owner has not published a job for contributors.")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Accept work" }));
-    expect(await screen.findByRole("button", { name: "Start contributing" })).toBeTruthy();
+    await vi.waitFor(() => expect(api.acceptJob).toHaveBeenCalled());
     expect(api.claim).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole("button", { name: "Start contributing" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Start contributing" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Confirm start contributing" }));
     await vi.waitFor(() => expect(api.startJob).toHaveBeenCalled());
     await vi.waitFor(() => expect(api.claim).toHaveBeenCalled(), { timeout: 4000 });
   });
@@ -473,9 +492,10 @@ describe("Returning contributor", () => {
     storeWorker();
     activeMembership();
     render(<Join sessionId="" token="invite-token" />);
-    const main = (await screen.findByTestId("contributor-dashboard")).closest("main");
+    const root = await screen.findByTestId("contributor-dashboard");
+    expect(root.className).toContain("overflow-x-hidden");
+    const main = root.querySelector("main");
     expect(main?.className).toContain("overflow-x-hidden");
-    expect(main?.className).toContain("max-w-3xl");
     expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(document.documentElement.clientWidth + 1);
   });
 });

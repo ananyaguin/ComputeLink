@@ -8,6 +8,10 @@ import java.util.stream.Collectors;
 // Registry for job kinds. Only rows with executable=true have a browser runner and a Java checker.
 public final class Workloads {
 
+    public static final String AUTOMATIC = "automatic";
+    public static final String HUMAN = "human";
+    public static final String ADAPTER_MISSING = "This workload's execution adapter must be integrated before it can run.";
+
     public record Spec(
             String id,
             String version,
@@ -21,6 +25,7 @@ public final class Workloads {
             String outputNote,
             String privacy,
             String checkpointNote,
+            String workMode,
             boolean executable,
             boolean checkpoint,
             boolean gpu,
@@ -30,10 +35,8 @@ public final class Workloads {
     ) {
     }
 
-    public static final String ADAPTER_MISSING = "This workload's execution adapter must be integrated before it can run.";
-
     private static final List<Spec> ALL = List.of(
-            spec("hash_chain", "mathematical", "Mathematical", "Hash chain", true, true, false,
+            auto("hash_chain", "mathematical", "Mathematical", "Hash chain", true, true, false,
                     "Your browser walks a range of numbers and folds each one into a checksum.",
                     "The owner uses that checksum to confirm every step in the range was included.",
                     "A checksum over the numbers in your assigned range.",
@@ -41,7 +44,7 @@ public final class Workloads {
                     "One checksum number.",
                     "This job does not send a private dataset to your device.",
                     "Progress is the share of the range already folded. A saved checkpoint can resume that range."),
-            spec("sum_squares", "mathematical", "Mathematical", "Sum of squares", true, true, false,
+            auto("sum_squares", "mathematical", "Mathematical", "Sum of squares", true, true, false,
                     "Your browser adds the square of each number in an assigned range.",
                     "The owner checks the total against a known formula.",
                     "The sum of squares for your range.",
@@ -49,15 +52,7 @@ public final class Workloads {
                     "One total.",
                     "This job does not send a private dataset to your device.",
                     "Progress is the share of the range already added. A saved checkpoint can resume that range."),
-            spec("text_review", "human", "Human-assisted", "Text correction", true, false, false,
-                    "You read a passage and submit a corrected version.",
-                    "The owner compares your text with the original and approves it.",
-                    "A corrected copy of the assigned passage.",
-                    "One passage of text. Image, video, and 3D editors are not available.",
-                    "The corrected text.",
-                    "The passage is stored with the session so the owner can review it.",
-                    "This task does not resume a half-written draft after the lease ends. Save the draft while the task is open."),
-            spec("mandelbrot", "mathematical", "Mathematical", "Mandelbrot tile", true, false, false,
+            auto("mandelbrot", "mathematical", "Mathematical", "Mandelbrot tile", true, false, false,
                     "Your browser colors one tile of a mathematical image.",
                     "The owner assembles the tiles into one picture.",
                     "The color of each pixel in your tile.",
@@ -65,6 +60,14 @@ public final class Workloads {
                     "The colored tile.",
                     "This job does not send a private dataset to your device.",
                     "An interrupted tile starts again. This workload does not resume mid-tile."),
+            human("record_review", "data_processing", "Data processing", "Record review",
+                    "You read each assigned text record, correct it if needed, and submit the reviewed text.",
+                    "The owner needs a human review of sample records before using them.",
+                    "An edited or confirmed text record.",
+                    "One text record assigned to this task.",
+                    "The reviewed text you submit.",
+                    "Only the assigned record text is shown. No bulk private dataset is downloaded.",
+                    "Drafts are saved on the coordinator. Closing the browser stops editing until you reopen the task."),
             placeholder("render_3d", "3D rendering", "3D rendering", List.of(
                     "Scene file", "Frame range", "Resolution", "Render engine", "Samples", "CPU, RAM, GPU", "Output format")),
             placeholder("image_processing", "Image processing", "Image processing", List.of(
@@ -135,7 +138,7 @@ public final class Workloads {
         return null;
     }
 
-    private static Spec spec(
+    private static Spec auto(
             String id,
             String category,
             String categoryLabel,
@@ -151,7 +154,23 @@ public final class Workloads {
             String privacy,
             String checkpointNote
     ) {
-        return new Spec(id, "1", category, categoryLabel, name, description, purpose, calculates, inputNote, outputNote, privacy, checkpointNote, executable, checkpoint, gpu, 1, List.of(), "");
+        return new Spec(id, "1", category, categoryLabel, name, description, purpose, calculates, inputNote, outputNote, privacy, checkpointNote, AUTOMATIC, executable, checkpoint, gpu, 1, List.of(), "");
+    }
+
+    private static Spec human(
+            String id,
+            String category,
+            String categoryLabel,
+            String name,
+            String description,
+            String purpose,
+            String calculates,
+            String inputNote,
+            String outputNote,
+            String privacy,
+            String checkpointNote
+    ) {
+        return new Spec(id, "1", category, categoryLabel, name, description, purpose, calculates, inputNote, outputNote, privacy, checkpointNote, HUMAN, true, false, false, 1, List.of("Records", "Instructions"), "");
     }
 
     private static Spec placeholder(String id, String label, String name, List<String> fields) {
@@ -168,6 +187,7 @@ public final class Workloads {
                 "",
                 "",
                 "",
+                AUTOMATIC,
                 false,
                 false,
                 false,

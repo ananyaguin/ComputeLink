@@ -8,11 +8,8 @@ import com.computelink.domain.Task;
 import com.computelink.domain.User;
 import com.computelink.domain.Worker;
 import com.computelink.dto.Wire;
-import com.computelink.domain.Notice;
-import com.computelink.domain.ScheduleObservation;
 import com.computelink.repository.JobGrantRepository;
 import com.computelink.repository.JobRepository;
-import com.computelink.repository.ScheduleObservationRepository;
 import com.computelink.repository.SessionMemberRepository;
 import com.computelink.repository.TaskRepository;
 import com.computelink.repository.WorkerRepository;
@@ -38,8 +35,6 @@ public class ContributionService {
     private final WorkerRepository workerRows;
     private final SessionMemberRepository members;
     private final ReviewService reviews;
-    private final ScheduleObservationRepository observations;
-    private final AiAdvisor advisor;
 
     public ContributionService(
             CoordinatorKit kit,
@@ -50,9 +45,7 @@ public class ContributionService {
             TaskRepository tasks,
             WorkerRepository workerRows,
             SessionMemberRepository members,
-            ReviewService reviews,
-            ScheduleObservationRepository observations,
-            AiAdvisor advisor
+            ReviewService reviews
     ) {
         this.kit = kit;
         this.accounts = accounts;
@@ -63,8 +56,6 @@ public class ContributionService {
         this.workerRows = workerRows;
         this.members = members;
         this.reviews = reviews;
-        this.observations = observations;
-        this.advisor = advisor;
     }
 
     public List<Wire.WorkloadView> catalog() {
@@ -75,6 +66,7 @@ public class ContributionService {
                 spec.categoryLabel(),
                 spec.name(),
                 spec.description(),
+                spec.workMode(),
                 spec.executable(),
                 spec.checkpoint(),
                 spec.gpu(),
@@ -189,6 +181,7 @@ public class ContributionService {
         String explanation = job.getSummary() == null || job.getSummary().isBlank()
                 ? (spec == null ? "" : spec.description())
                 : job.getSummary();
+        Wire.AssessmentView assessment = assess(worker, job, spec, blocked, minCores);
         return new Wire.OfferView(
                 job.getId(),
                 job.getProject() == null ? job.getSession().getName() : job.getProject().getName(),
@@ -196,6 +189,7 @@ public class ContributionService {
                 job.getCategory(),
                 spec == null ? job.getCategory() : spec.categoryLabel(),
                 job.getKind(),
+                job.getWorkMode() == null ? (spec == null ? Workloads.AUTOMATIC : spec.workMode()) : job.getWorkMode(),
                 explanation,
                 spec == null ? "" : spec.purpose(),
                 spec == null ? "" : spec.calculates(),
@@ -215,7 +209,43 @@ public class ContributionService {
                 total,
                 completed,
                 job.isPaused() ? "paused" : job.getStatus(),
-                job.getWorkMode()
+                assessment
+        );
+    }
+
+    private Wire.AssessmentView assess(Worker worker, Job job, Workloads.Spec spec, String blocked, int minCores) {
+        if (worker == null) {
+            return new Wire.AssessmentView(
+                    false,
+                    "Join the session before this device can be assessed.",
+                    "No worker telemetry yet.",
+                    "Unknown until you join.",
+                    "No duration estimate until this device has run work.",
+                    "",
+                    "java-fallback"
+            );
+        }
+        boolean suitable = blocked == null;
+        String size = Workloads.HUMAN.equals(job.getWorkMode())
+                ? "One interactive record at a time."
+                : "Use the job chunk size. Slow benchmarks take smaller ranges in rule mode.";
+        String duration = worker.getLastTaskMs() == null
+                ? "No measured duration for this device yet."
+                : "Recent measured task time on this device: " + Math.round(worker.getLastTaskMs()) + " ms.";
+        String warning = blocked == null ? "" : blocked;
+        if (worker.getMissedHeartbeats() > 0) {
+            warning = warning.isBlank()
+                    ? "This device recently missed heartbeats."
+                    : warning + " This device recently missed heartbeats.";
+        }
+        return new Wire.AssessmentView(
+                suitable,
+                suitable ? "This device meets the published requirements for " + job.getName() + "." : "This device is not eligible for " + job.getName() + ".",
+                "Compared against " + minCores + " logical processors requested. Values are browser reports.",
+                size,
+                duration,
+                warning,
+                "java-fallback"
         );
     }
 
@@ -264,7 +294,6 @@ public class ContributionService {
                 grant.setStoppedAt(null);
                 grants.save(grant);
                 kit.log(job.getSession(), "job.started", worker.getDisplayName() + " started " + job.getName());
-                reviews.tell(job.getSession(), Notice.OWNER, null, "job.started", worker.getDisplayName() + " started " + job.getName());
             }
             case "stop" -> {
                 if (grant == null || grant.getStartedAt() == null) {
@@ -278,64 +307,33 @@ public class ContributionService {
         }
     }
 
-    @Transactional
-    public Wire.AssessmentView assess(String sessionId, String jobId, String userToken) {
-        Worker worker = memberWorker(sessionId, userToken);
-        Job job = jobs.findById(jobId).orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "job not found"));
-        if (!job.getSession().getId().equals(sessionId) || !job.isPublished()) {
-            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "job not found");
-        }
-        String blocked = Workloads.ineligible(
-                Workloads.find(job.getKind()),
-                worker.getHardwareConcurrency(),
-                worker.getDeviceMemoryGb(),
-                worker.isGpuAvailable(),
-                readRequirements(job)
-        );
-        List<String> warnings = new ArrayList<>();
-        if (blocked != null) {
-            warnings.add(blocked);
-        }
-        if (job.isPaused()) {
-            warnings.add("The owner paused this job.");
-        }
-        boolean human = "human".equals(job.getWorkMode());
-        if (human) {
-            warnings.add("You edit this passage yourself. The browser does not compute it.");
-        }
-        warnings.add(worker.getHardwareConcurrency() == null
-                ? "Logical processors: unavailable."
-                : "Logical processors reported by the browser: " + worker.getHardwareConcurrency() + ". These are not physical cores.");
-        warnings.add(worker.getDeviceMemoryGb() == null
-                ? "Device memory: unavailable."
-                : "Device memory estimate reported by the browser: " + worker.getDeviceMemoryGb() + " GB. This is not installed RAM.");
-        boolean suitable = blocked == null && !job.isPaused();
-        return new Wire.AssessmentView(
-                "Coordinator rules. Prediction service mode is " + advisor.mode() + ". It does not start this job or approve a result.",
-                suitable,
-                suitable
-                        ? (human ? "This device can open the text task." : "This device meets the published requirements.")
-                        : "This device does not meet the published requirements.",
-                human ? "One passage at a time." : "The owner chose the task size. This check does not change it.",
-                worker.isGpuAvailable() ? "This browser reported WebGPU." : "This browser has not reported WebGPU.",
-                duration(sessionId, job.getKind()),
-                warnings
-        );
-    }
-
-    private String duration(String sessionId, String kind) {
-        List<Double> samples = new ArrayList<>();
-        for (ScheduleObservation row : observations.findBySession_IdOrderByCreatedAtAsc(sessionId)) {
-            if (kind.equals(row.getKind()) && row.isSuccess() && row.getElapsedMs() > 0) {
-                samples.add(row.getElapsedMs());
+    @Transactional(readOnly = true)
+    public Wire.ContributorSummary contributorSummary(String sessionId, String userToken) {
+        User user = accounts.requireUser(userToken);
+        Worker worker = linked(kit.requireSession(sessionId), user);
+        List<Wire.OfferView> available = offers(kit.requireSession(sessionId), user);
+        int active = 0;
+        for (Wire.OfferView offer : available) {
+            if (offer.contributing()) {
+                active += 1;
             }
         }
-        if (samples.size() < 3) {
-            return "Not enough measured runs to estimate a duration.";
-        }
-        samples.sort(Double::compare);
-        double median = samples.get(samples.size() / 2);
-        return "Median measured time for this workload in this session: " + Math.round(median) + " ms, from " + samples.size() + " runs.";
+        int completed = worker == null ? 0 : (int) tasks.countByAssignedWorker_IdAndStatusIn(worker.getId(), List.of(Task.COMPLETED));
+        int pending = worker == null ? 0 : (int) reviews.countForWorker(worker.getId(), com.computelink.domain.Submission.AWAITING);
+        int approved = worker == null ? 0 : (int) reviews.countForWorker(worker.getId(), com.computelink.domain.Submission.APPROVED);
+        int rejected = worker == null ? 0 : (int) reviews.countForWorker(worker.getId(), com.computelink.domain.Submission.REJECTED);
+        String device = worker == null ? "not joined" : worker.isConnected() ? "online" : "offline";
+        return new Wire.ContributorSummary(
+                user.getDisplayName(),
+                user.getEmail(),
+                available.size(),
+                active,
+                completed,
+                pending,
+                approved,
+                rejected,
+                device
+        );
     }
 
     private Worker memberWorker(String sessionId, String userToken) {
