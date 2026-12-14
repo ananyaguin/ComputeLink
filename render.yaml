@@ -1,12 +1,13 @@
-# ComputeLink — Render Blueprint
+# ComputeLink — Render Blueprint (schema: https://render.com/schema/render.yaml.json)
 # Private MySQL + Java + AI; public frontend (HTTPS) proxies /api and /ws to Java.
 # Secrets: set in the Render dashboard (sync: false). Do not commit real passwords.
 #
-# NOTE: Private services and persistent disks typically require a paid Render plan.
+# NOTE: Private services and persistent disks require a paid plan (not Free).
 # Approve plan upgrades before creating this Blueprint if you are on Free.
 
 services:
   # --- MySQL (private) ---
+  # No healthCheckPath: that field is web-services-only per Blueprint spec.
   - type: pserv
     name: computelink-mysql
     runtime: docker
@@ -36,7 +37,6 @@ services:
     dockerfilePath: ./ai-service/Dockerfile
     dockerContext: ./ai-service
     autoDeploy: true
-    healthCheckPath: /v1/health
     envVars:
       - key: PORT
         value: "8001"
@@ -49,7 +49,6 @@ services:
     dockerfilePath: ./backend-java/Dockerfile
     dockerContext: ./backend-java
     autoDeploy: true
-    healthCheckPath: /api/health
     disk:
       name: computelink-assets
       mountPath: /var/computelink/assets
@@ -74,7 +73,7 @@ services:
         sync: false
       - key: DB_PASSWORD
         sync: false
-      # Private DNS name + fixed PORT from this Blueprint (must include http://).
+      # Private DNS + fixed PORT (scheme required by Java AiAdvisor).
       - key: COMPUTELINK_AI_URL
         value: http://computelink-ai:8001
       - key: COMPUTELINK_AI_TOKEN
@@ -88,6 +87,7 @@ services:
         value: "false"
 
   # --- Frontend (public HTTPS) ---
+  # dockerBuildArgs is not in the Blueprint schema; Vite defaults live in frontend/Dockerfile.
   - type: web
     name: computelink-frontend
     runtime: docker
@@ -96,11 +96,13 @@ services:
     dockerContext: ./frontend
     autoDeploy: true
     healthCheckPath: /
-    dockerBuildArgs:
-      VITE_BACKEND_SAME_ORIGIN: "1"
     envVars:
       - key: PORT
         value: "80"
       # host:port only (no scheme) — nginx proxy_pass target.
+      # Prefer fromService.hostport so the port tracks the Java service.
       - key: JAVA_UPSTREAM
-        value: computelink-java:8080
+        fromService:
+          type: pserv
+          name: computelink-java
+          property: hostport

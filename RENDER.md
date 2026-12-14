@@ -66,6 +66,14 @@ If you prefer Aiven / PlanetScale / Railway / RDS instead of Docker MySQL on Ren
 
 `compose.yml` still uses service name `coordinator` and `JAVA_UPSTREAM=coordinator:8080`.
 
+## Blueprint validation notes
+
+Validated against https://render.com/schema/render.yaml.json:
+
+- `dockerBuildArgs` is **not** a Blueprint field (`additionalProperties: false` on services). Vite defaults are in `frontend/Dockerfile` (`VITE_BACKEND_SAME_ORIGIN=1`).
+- `healthCheckPath` is **web services only** (Blueprint docs). Removed from private services.
+- Disks keep `name`, `mountPath`, and `sizeGB` (schema-required name + mountPath).
+
 ## Deploy order
 
 1. Push this repo to GitHub.
