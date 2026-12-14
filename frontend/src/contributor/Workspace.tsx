@@ -651,6 +651,7 @@ function Diag({ label, value, source }: { label: string; value: string; source: 
 function taskTitle(task: ClaimedTask): string {
   if (task.kind === "mandelbrot") return `Mandelbrot tile ${task.x0 ?? 0}, ${task.y0 ?? 0}`;
   if (task.kind === "sum_squares") return `Sum of squares ${task.start.toLocaleString()}–${task.end.toLocaleString()}`;
+  if (task.kind === "monte_carlo_pi") return `Monte Carlo samples ${task.start.toLocaleString()}–${task.end.toLocaleString()}`;
   if (task.kind === "hash_chain") return `Hash chain ${task.start.toLocaleString()}–${task.end.toLocaleString()}`;
   if (task.kind === "record_review") return `Record review · ${(task.input_text ?? "").slice(0, 80)}`;
   return task.kind;
@@ -671,9 +672,11 @@ function statusTone(status: Headline): string {
       return "bg-accent/15 text-accent";
     case "connecting":
     case "syncing":
+    case "offline_work":
     case "paused":
       return "bg-warn/15 text-warn";
     case "disconnected":
+    case "sync_failed":
       return "bg-bad/15 text-bad";
     case "left":
       return "bg-white/10 text-muted";

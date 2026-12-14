@@ -1,8 +1,17 @@
 import { hashChain } from "./hashchain";
 import { foldBytes, renderTile } from "./mandelbrot";
+import { monteCarloHits } from "./monteCarlo";
 
 type HashInput = {
   kind?: "hash_chain";
+  start: number;
+  end: number;
+  seed: number;
+  checkpointStep?: number;
+  checkpointSum?: number;
+};
+type MonteInput = {
+  kind: "monte_carlo_pi";
   start: number;
   end: number;
   seed: number;
@@ -36,7 +45,7 @@ type SumInput = {
   checkpointSum?: number;
   allowGpu?: boolean;
 };
-type Input = HashInput | ImageInput | BaselineInput | SumInput;
+type Input = HashInput | ImageInput | BaselineInput | SumInput | MonteInput;
 type Scope = {
   onmessage: ((event: MessageEvent<Input>) => void) | null;
   postMessage: (data: unknown) => void;
@@ -190,6 +199,21 @@ async function run(data: Input) {
       elapsed_ms: performance.now() - started,
       engine,
     });
+    return;
+  }
+  if (data.kind === "monte_carlo_pi") {
+    const from = data.checkpointStep ?? data.start;
+    const acc = data.checkpointSum ?? 0;
+    const value = monteCarloHits(
+      data.start,
+      data.end,
+      data.seed,
+      from,
+      acc,
+      (fraction) => scope.postMessage({ type: "progress", fraction }),
+      (step, hits) => scope.postMessage({ type: "checkpoint", step, sum: hits }),
+    );
+    scope.postMessage({ type: "done", value, elapsed_ms: performance.now() - started });
     return;
   }
   const value = hashChain(

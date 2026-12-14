@@ -178,6 +178,30 @@ public final class TileMath {
         return value & MASK;
     }
 
+    /**
+     * Seeded Monte Carlo hits inside the unit circle for sample indices [start, end).
+     * Deterministic so Java can verify browser results.
+     */
+    public static long monteCarloHits(int start, int end, long seed) {
+        if (end < start || start < 0) {
+            throw new IllegalArgumentException("monte carlo range");
+        }
+        long hits = 0;
+        for (int index = start; index < end; index++) {
+            long state = (seed ^ (index * 0x9E3779B97F4A7C15L)) & MASK;
+            state = (state * MULTIPLIER + INCREMENT) & MASK;
+            long x = state;
+            state = (state * MULTIPLIER + INCREMENT) & MASK;
+            long y = state;
+            double xd = (x / (double) MASK) * 2.0 - 1.0;
+            double yd = (y / (double) MASK) * 2.0 - 1.0;
+            if (xd * xd + yd * yd <= 1.0) {
+                hits++;
+            }
+        }
+        return hits;
+    }
+
     private static long formula(int n) {
         if (n <= 0) {
             return 0;

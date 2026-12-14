@@ -264,6 +264,72 @@ export const api = {
         created_at: string;
       }[]
     >(`/api/sessions/${sessionId}/schedule/decisions`, master(token)),
+  scheduleMode: (sessionId: string, token: string) =>
+    request<{ mode: string; source: string; note: string }>(`/api/sessions/${sessionId}/schedule/mode`, master(token)),
+  setScheduleMode: (sessionId: string, token: string, mode: string) =>
+    request<{ mode: string; source: string; note: string }>(`/api/sessions/${sessionId}/schedule/mode`, {
+      method: "PUT",
+      ...master(token),
+      body: { mode },
+    }),
+  listBenchmarkTrials: (sessionId: string, token: string) =>
+    request<
+      {
+        id: string;
+        mode: string;
+        workload: string;
+        job_id: string | null;
+        worker_count: number;
+        task_count: number;
+        completed_tasks: number;
+        failed_tasks: number;
+        straggler_events: number;
+        wall_ms: number | null;
+        median_task_ms: number | null;
+        average_task_ms: number | null;
+        single_device_baseline_ms: number | null;
+        note: string;
+        created_at: string;
+      }[]
+    >(`/api/sessions/${sessionId}/benchmark/trials`, master(token)),
+  saveBenchmarkTrial: (sessionId: string, token: string, body: Record<string, unknown>) =>
+    request<{
+      id: string;
+      mode: string;
+      workload: string;
+      job_id: string | null;
+      worker_count: number;
+      task_count: number;
+      completed_tasks: number;
+      failed_tasks: number;
+      straggler_events: number;
+      wall_ms: number | null;
+      median_task_ms: number | null;
+      average_task_ms: number | null;
+      single_device_baseline_ms: number | null;
+      note: string;
+      created_at: string;
+    }>(`/api/sessions/${sessionId}/benchmark/trials`, { method: "POST", ...master(token), body }),
+  chaosExpireLease: (sessionId: string, token: string, taskId: string) =>
+    request<{ ok: boolean; action: string; outcome: string; task_id: string | null; worker_id: string | null }>(
+      `/api/sessions/${sessionId}/chaos/expire-lease`,
+      { method: "POST", ...master(token), body: { task_id: taskId } },
+    ),
+  chaosSlowWorker: (sessionId: string, token: string, workerId: string) =>
+    request<{ ok: boolean; action: string; outcome: string; task_id: string | null; worker_id: string | null }>(
+      `/api/sessions/${sessionId}/chaos/slow-worker`,
+      { method: "POST", ...master(token), body: { worker_id: workerId } },
+    ),
+  chaosSpeculate: (sessionId: string, token: string, taskId: string) =>
+    request<{ ok: boolean; action: string; outcome: string; task_id: string | null; worker_id: string | null }>(
+      `/api/sessions/${sessionId}/chaos/speculate`,
+      { method: "POST", ...master(token), body: { task_id: taskId } },
+    ),
+  chaosInvalidResult: (sessionId: string, token: string, taskId: string) =>
+    request<{ ok: boolean; action: string; outcome: string; task_id: string | null; worker_id: string | null }>(
+      `/api/sessions/${sessionId}/chaos/invalid-result`,
+      { method: "POST", ...master(token), body: { task_id: taskId } },
+    ),
   invitation: (token: string) => request<JoinInfo>(`/api/invitations/${encodeURIComponent(token)}`),
   joinInfo: (sessionId: string, token: string) =>
     request<JoinInfo>(`/api/sessions/${sessionId}/join-info`, {

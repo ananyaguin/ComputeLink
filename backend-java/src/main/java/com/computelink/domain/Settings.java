@@ -36,6 +36,9 @@ public class Settings {
     @Column(name = "max_inflight", nullable = false)
     private int maxInflight = 1;
 
+    @Column(name = "scheduler_mode", length = 16)
+    private String schedulerMode;
+
     public Settings() {
     }
 
@@ -109,5 +112,13 @@ public class Settings {
 
     public void setMaxInflight(int maxInflight) {
         this.maxInflight = maxInflight;
+    }
+
+    public String getSchedulerMode() {
+        return schedulerMode;
+    }
+
+    public void setSchedulerMode(String schedulerMode) {
+        this.schedulerMode = schedulerMode;
     }
 }

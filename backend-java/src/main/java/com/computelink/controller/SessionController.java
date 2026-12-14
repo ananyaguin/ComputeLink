@@ -43,6 +43,76 @@ public class SessionController {
         return tasks.decisionHistory(sessionId, masterToken);
     }
 
+    @GetMapping("/{sessionId}/schedule/mode")
+    public Wire.ScheduleModeView scheduleMode(
+            @PathVariable String sessionId,
+            @RequestHeader(value = "X-Master-Token", required = false) String masterToken
+    ) {
+        return sessions.scheduleMode(sessionId, masterToken);
+    }
+
+    @PutMapping("/{sessionId}/schedule/mode")
+    public Wire.ScheduleModeView setScheduleMode(
+            @PathVariable String sessionId,
+            @RequestHeader(value = "X-Master-Token", required = false) String masterToken,
+            @Valid @RequestBody Wire.ScheduleModeRequest request
+    ) {
+        return sessions.setScheduleMode(sessionId, masterToken, request.mode());
+    }
+
+    @GetMapping("/{sessionId}/benchmark/trials")
+    public List<Wire.BenchmarkTrialView> benchmarkTrials(
+            @PathVariable String sessionId,
+            @RequestHeader(value = "X-Master-Token", required = false) String masterToken
+    ) {
+        return tasks.listBenchmarkTrials(sessionId, masterToken);
+    }
+
+    @PostMapping("/{sessionId}/benchmark/trials")
+    public Wire.BenchmarkTrialView saveBenchmarkTrial(
+            @PathVariable String sessionId,
+            @RequestHeader(value = "X-Master-Token", required = false) String masterToken,
+            @Valid @RequestBody Wire.BenchmarkTrialRequest request
+    ) {
+        return tasks.saveBenchmarkTrial(sessionId, masterToken, request);
+    }
+
+    @PostMapping("/{sessionId}/chaos/expire-lease")
+    public Wire.ChaosActionView chaosExpireLease(
+            @PathVariable String sessionId,
+            @RequestHeader(value = "X-Master-Token", required = false) String masterToken,
+            @Valid @RequestBody Wire.ChaosActionRequest request
+    ) {
+        return tasks.chaosExpireLease(sessionId, masterToken, request.taskId());
+    }
+
+    @PostMapping("/{sessionId}/chaos/slow-worker")
+    public Wire.ChaosActionView chaosSlowWorker(
+            @PathVariable String sessionId,
+            @RequestHeader(value = "X-Master-Token", required = false) String masterToken,
+            @Valid @RequestBody Wire.ChaosActionRequest request
+    ) {
+        return tasks.chaosSlowWorker(sessionId, masterToken, request.workerId());
+    }
+
+    @PostMapping("/{sessionId}/chaos/speculate")
+    public Wire.ChaosActionView chaosSpeculate(
+            @PathVariable String sessionId,
+            @RequestHeader(value = "X-Master-Token", required = false) String masterToken,
+            @Valid @RequestBody Wire.ChaosActionRequest request
+    ) {
+        return tasks.chaosSpeculate(sessionId, masterToken, request.taskId());
+    }
+
+    @PostMapping("/{sessionId}/chaos/invalid-result")
+    public Wire.ChaosActionView chaosInvalidResult(
+            @PathVariable String sessionId,
+            @RequestHeader(value = "X-Master-Token", required = false) String masterToken,
+            @Valid @RequestBody Wire.ChaosActionRequest request
+    ) {
+        return tasks.chaosInvalidResult(sessionId, masterToken, request.taskId());
+    }
+
     public SessionController(SessionService sessions, TaskService tasks) {
         this.sessions = sessions;
         this.tasks = tasks;

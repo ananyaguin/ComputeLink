@@ -3,6 +3,7 @@ package com.computelink.service;
 import com.computelink.compute.TileMath;
 import com.computelink.domain.EventLog;
 import com.computelink.domain.Job;
+import com.computelink.domain.BenchmarkTrial;
 import com.computelink.domain.ScheduleDecision;
 import com.computelink.domain.ScheduleObservation;
 import com.computelink.domain.Session;
@@ -14,6 +15,7 @@ import com.computelink.domain.TaskResult;
 import com.computelink.domain.Worker;
 import com.computelink.domain.WorkerTelemetry;
 import com.computelink.dto.Wire;
+import com.computelink.repository.BenchmarkTrialRepository;
 import com.computelink.repository.EventLogRepository;
 import com.computelink.repository.JobRepository;
 import com.computelink.repository.ScheduleDecisionRepository;
@@ -62,6 +64,7 @@ public class TaskService {
     private final TaskCheckpointRepository checkpoints;
     private final ScheduleObservationRepository observations;
     private final ScheduleDecisionRepository decisions;
+    private final BenchmarkTrialRepository trials;
     private final ObjectMapper json;
     private final ReviewService reviews;
 
@@ -77,6 +80,7 @@ public class TaskService {
             TaskCheckpointRepository checkpoints,
             ScheduleObservationRepository observations,
             ScheduleDecisionRepository decisions,
+            BenchmarkTrialRepository trials,
             ObjectMapper json,
             AiAdvisor advisor,
             ReviewService reviews
@@ -86,6 +90,7 @@ public class TaskService {
         this.checkpoints = checkpoints;
         this.observations = observations;
         this.decisions = decisions;
+        this.trials = trials;
         this.tasks = tasks;
         this.attempts = attempts;
         this.results = results;
@@ -210,7 +215,11 @@ public class TaskService {
             kit.publish(session.getId(), "workers");
             return new Wire.ClaimView(null);
         }
-        String mode = advisor.mode();
+        String mode = Schedule.normalize(
+                prefs.getSchedulerMode() != null && !prefs.getSchedulerMode().isBlank()
+                        ? prefs.getSchedulerMode()
+                        : advisor.mode()
+        );
         String order = "oldest";
         String why = "Eager claim assigns the oldest pending task to the worker that asks.";
         String decision = "eager";
@@ -408,6 +417,10 @@ public class TaskService {
             }
             valid = request.value() == TileMath.mask32(full);
             reason = valid ? "" : "result did not match the sum of squares";
+        } else if ("monte_carlo_pi".equals(job.getKind())) {
+            long expected = TileMath.monteCarloHits(task.getStartUnit(), task.getEndUnit(), job.getSeed());
+            valid = request.value() != null && request.value() == expected;
+            reason = valid ? "" : "result did not match the Monte Carlo hit count";
         } else if ("mandelbrot".equals(job.getKind())) {
             Map<String, Object> params = readMap(job.getParamsJson());
             byte[] raw = decode(request.pixels());
@@ -543,12 +556,15 @@ public class TaskService {
     }
 
     private long expectedCheckpoint(Job job, Task task, int step) {
-        if ("sum_squares".equals(job.getKind()) || "hash_chain".equals(job.getKind())) {
+        if ("sum_squares".equals(job.getKind()) || "hash_chain".equals(job.getKind()) || "monte_carlo_pi".equals(job.getKind())) {
             if (step <= task.getStartUnit() || step > task.getEndUnit()) {
                 throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "checkpoint step is outside the task");
             }
             if ("sum_squares".equals(job.getKind())) {
                 return TileMath.sumSquares(task.getStartUnit(), step);
+            }
+            if ("monte_carlo_pi".equals(job.getKind())) {
+                return TileMath.monteCarloHits(task.getStartUnit(), step, job.getSeed());
             }
             return TileMath.hashChain(task.getStartUnit(), step, job.getSeed());
         }
@@ -579,6 +595,9 @@ public class TaskService {
         }
         if ("sum_squares".equals(kind)) {
             return "checkpoint does not match the sum of squares";
+        }
+        if ("monte_carlo_pi".equals(kind)) {
+            return "checkpoint does not match the Monte Carlo hits";
         }
         return "this workload has no portable checkpoint";
     }
@@ -663,6 +682,160 @@ public class TaskService {
         String status = WorkerService.statusOf(worker);
         kit.closeWorkerSockets(workerId);
         return new Wire.DisconnectView(true, workerId, status);
+    }
+
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public Wire.ChaosActionView chaosExpireLease(String sessionId, String masterToken, String taskId) {
+        kit.requireMaster(sessionId, masterToken);
+        Task task = lockTask(taskId);
+        if (!task.getJob().getSession().getId().equals(sessionId)) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "task not found");
+        }
+        if (!Task.ASSIGNED.equals(task.getStatus()) && !Task.RUNNING.equals(task.getStatus())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "task has no active lease");
+        }
+        LocalDateTime now = kit.now();
+        expire(task, now, "chaos lease expiration");
+        refresh(task.getJob());
+        kit.log(task.getJob().getSession(), "chaos.lease_expired", "Chaos lab expired lease for task " + task.getId().substring(0, 8), EventLog.WARN);
+        kit.publish(sessionId, "all");
+        return new Wire.ChaosActionView(true, "expire_lease", "Lease expired and task requeued", task.getId(), null);
+    }
+
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public Wire.ChaosActionView chaosSlowWorker(String sessionId, String masterToken, String workerId) {
+        kit.requireMaster(sessionId, masterToken);
+        Worker worker = workers.lockById(workerId).orElse(null);
+        if (worker == null || !worker.getSession().getId().equals(sessionId) || worker.getLeftAt() != null) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "worker not found");
+        }
+        LocalDateTime now = kit.now();
+        int shortened = 0;
+        for (Task task : tasks.lockLive(worker.getId())) {
+            task.setLeaseExpiresAt(now.plusSeconds(2));
+            shortened += 1;
+        }
+        kit.log(
+                worker.getSession(),
+                "chaos.slow_worker",
+                "Chaos lab shortened leases for " + worker.getDisplayName() + " (" + shortened + " tasks). Simulates a slow worker via early lease expiry.",
+                EventLog.WARN
+        );
+        kit.publish(sessionId, "all");
+        return new Wire.ChaosActionView(true, "slow_worker", "Shortened " + shortened + " lease(s) to 2s", null, workerId);
+    }
+
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public Wire.ChaosActionView chaosSpeculate(String sessionId, String masterToken, String taskId) {
+        kit.requireMaster(sessionId, masterToken);
+        Task task = lockTask(taskId);
+        if (!task.getJob().getSession().getId().equals(sessionId)) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "task not found");
+        }
+        if (!Task.ASSIGNED.equals(task.getStatus()) && !Task.RUNNING.equals(task.getStatus())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "task is not in progress");
+        }
+        Worker previousWorker = task.getAssignedWorker();
+        String previous = previousWorker == null ? null : previousWorker.getId();
+        LocalDateTime now = kit.now();
+        expire(task, now, "speculative reassignment");
+        refresh(task.getJob());
+        kit.log(
+                task.getJob().getSession(),
+                "schedule.speculative",
+                "Speculative reassignment for task " + task.getId().substring(0, 8)
+                        + ". Previous worker " + (previous == null ? "none" : previous.substring(0, 8))
+                        + ". First valid committed result wins; late duplicates are rejected.",
+                EventLog.WARN
+        );
+        if (previousWorker != null) {
+            recordDecision(
+                    task.getJob().getSession(),
+                    task,
+                    previousWorker,
+                    advisor.mode(),
+                    "speculative",
+                    "Chaos/straggler speculative requeue of unfinished work",
+                    null,
+                    now
+            );
+        }
+        kit.publish(sessionId, "all");
+        return new Wire.ChaosActionView(true, "speculate", "Unfinished work requeued for another worker", task.getId(), previous);
+    }
+
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public Wire.ChaosActionView chaosInvalidResult(String sessionId, String masterToken, String taskId) {
+        kit.requireMaster(sessionId, masterToken);
+        Task task = tasks.findById(taskId).orElse(null);
+        if (task == null || !task.getJob().getSession().getId().equals(sessionId)) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "task not found");
+        }
+        kit.log(
+                task.getJob().getSession(),
+                "chaos.invalid_result",
+                "Chaos lab note: submit a wrong value from a worker lease to observe rejection. Task "
+                        + task.getId().substring(0, 8) + " status=" + task.getStatus(),
+                EventLog.WARN
+        );
+        return new Wire.ChaosActionView(
+                true,
+                "invalid_result",
+                "Use an active worker lease and POST an incorrect value; Java will reject it. No forged result was inserted.",
+                task.getId(),
+                null
+        );
+    }
+
+    @Transactional
+    public Wire.BenchmarkTrialView saveBenchmarkTrial(String sessionId, String masterToken, Wire.BenchmarkTrialRequest request) {
+        Session session = kit.requireMaster(sessionId, masterToken);
+        BenchmarkTrial row = new BenchmarkTrial();
+        row.setId(kit.newId());
+        row.setSession(session);
+        row.setJobId(request.jobId());
+        row.setMode(Schedule.normalize(request.mode()));
+        row.setWorkload(request.workload());
+        row.setWorkerCount(request.workerCount());
+        row.setTaskCount(request.taskCount());
+        row.setCompletedTasks(request.completedTasks());
+        row.setFailedTasks(request.failedTasks());
+        row.setStragglerEvents(request.stragglerEvents());
+        row.setWallMs(request.wallMs());
+        row.setMedianTaskMs(request.medianTaskMs());
+        row.setAverageTaskMs(request.averageTaskMs());
+        row.setSingleDeviceBaselineMs(request.singleDeviceBaselineMs());
+        row.setNote(request.note() == null ? "" : request.note());
+        row.setCreatedAt(kit.now());
+        trials.save(row);
+        kit.log(session, "benchmark.trial", "Recorded " + row.getMode() + " trial for " + row.getWorkload());
+        return trialView(row);
+    }
+
+    @Transactional(readOnly = true)
+    public List<Wire.BenchmarkTrialView> listBenchmarkTrials(String sessionId, String masterToken) {
+        kit.requireMaster(sessionId, masterToken);
+        return trials.findBySession_IdOrderByCreatedAtDesc(sessionId).stream().map(this::trialView).toList();
+    }
+
+    private Wire.BenchmarkTrialView trialView(BenchmarkTrial row) {
+        return new Wire.BenchmarkTrialView(
+                row.getId(),
+                row.getMode(),
+                row.getWorkload(),
+                row.getJobId(),
+                row.getWorkerCount(),
+                row.getTaskCount(),
+                row.getCompletedTasks(),
+                row.getFailedTasks(),
+                row.getStragglerEvents(),
+                row.getWallMs(),
+                row.getMedianTaskMs(),
+                row.getAverageTaskMs(),
+                row.getSingleDeviceBaselineMs(),
+                row.getNote(),
+                kit.iso(row.getCreatedAt())
+        );
     }
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
@@ -837,10 +1010,31 @@ public class TaskService {
                             && result.getValue() != TileMath.mask32(TileMath.sumSquares(task.getStartUnit(), task.getEndUnit()))) {
                         throw new ResponseStatusException(HttpStatus.CONFLICT, "completed sum of squares no longer matches");
                     }
+                    if ("monte_carlo_pi".equals(locked.getKind())
+                            && result.getValue() != TileMath.monteCarloHits(task.getStartUnit(), task.getEndUnit(), locked.getSeed())) {
+                        throw new ResponseStatusException(HttpStatus.CONFLICT, "completed Monte Carlo hits no longer match");
+                    }
                     chunk.put("value", result.getValue());
                     chunks.add(chunk);
                 }
-                locked.setAssembledJson(write(Map.of("kind", locked.getKind(), "chunks", chunks)));
+                if ("monte_carlo_pi".equals(locked.getKind())) {
+                    long hits = 0;
+                    long samples = 0;
+                    for (Map<String, Object> chunk : chunks) {
+                        hits += ((Number) chunk.get("value")).longValue();
+                        samples += ((Number) chunk.get("end")).longValue() - ((Number) chunk.get("start")).longValue();
+                    }
+                    double pi = samples == 0 ? 0 : 4.0 * hits / samples;
+                    locked.setAssembledJson(write(Map.of(
+                            "kind", "monte_carlo_pi",
+                            "chunks", chunks,
+                            "hits", hits,
+                            "samples", samples,
+                            "pi_estimate", pi
+                    )));
+                } else {
+                    locked.setAssembledJson(write(Map.of("kind", locked.getKind(), "chunks", chunks)));
+                }
             }
             locked.setStatus(Job.COMPLETED);
             if (locked.getCompletedAt() == null) {

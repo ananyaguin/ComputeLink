@@ -12,7 +12,8 @@ import {
 import { assessDevice, readDevice, type DeviceInfo } from "../device";
 import { formatMs, shortId } from "../format";
 import { clearCheckpoint, drainResults, loadCheckpoint, queueResult, saveCheckpoint, syncCheckpoint } from "../offline";
-import { Cancelled, runHashChain, runMandelbrot, runSumSquares } from "../runTask";
+import { Cancelled, runHashChain, runMandelbrot, runMonteCarloPi, runSumSquares } from "../runTask";
+import { releaseWakeLock, requestWakeLock } from "../wakeLock";
 import { openSocket, type SocketState } from "../socket";
 import {
   clearAccount,
@@ -308,7 +309,13 @@ export function Join({ sessionId: routeSessionId, token }: { sessionId: string; 
 
     const execute = async (task: ClaimedTask) => {
       const human = task.kind === "record_review" || task.work_mode === "human";
-      if (!human && task.kind !== "hash_chain" && task.kind !== "mandelbrot" && task.kind !== "sum_squares") {
+      if (
+        !human &&
+        task.kind !== "hash_chain" &&
+        task.kind !== "mandelbrot" &&
+        task.kind !== "sum_squares" &&
+        task.kind !== "monte_carlo_pi"
+      ) {
         await api.release(task, active.workerId, active.workerToken);
         state.paused = true;
         setParticipation("paused");
@@ -367,9 +374,21 @@ export function Join({ sessionId: routeSessionId, token }: { sessionId: string; 
         const resume = resumeFrom(task);
         const handle =
           task.kind === "mandelbrot"
-            ? runMandelbrot(task, onProgress)
-            : task.kind === "sum_squares"
+              ? runMandelbrot(task, onProgress)
+              : task.kind === "sum_squares"
               ? runSumSquares(task, onProgress, onCheckpoint, loadWorkerPrefs().gpu)
+              : task.kind === "monte_carlo_pi"
+              ? runMonteCarloPi(
+                  {
+                    start: task.start,
+                    end: task.end,
+                    seed: task.seed,
+                    checkpoint_step: resume?.step,
+                    checkpoint_sum: resume?.sum,
+                  },
+                  onProgress,
+                  onCheckpoint,
+                )
               : runHashChain(
                   {
                     start: task.start,
@@ -383,7 +402,9 @@ export function Join({ sessionId: routeSessionId, token }: { sessionId: string; 
                 );
         cancelTask = handle.cancel;
         state.cancels.push(handle.cancel);
+        await requestWakeLock();
         const result = await handle.promise;
+        await releaseWakeLock();
         let ack: { valid: boolean; reason: string };
         try {
           ack = await api.result(task, active.workerId, active.workerToken, result.value, result.elapsed_ms, result.pixels);
@@ -724,6 +745,7 @@ export function Join({ sessionId: routeSessionId, token }: { sessionId: string; 
     const connection = connectionState({
       online,
       syncing,
+      hasTask: current != null,
       workerStatus,
       socket: socketState,
       heartbeatReady,

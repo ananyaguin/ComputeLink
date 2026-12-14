@@ -69,7 +69,7 @@ export function SettingsPanel({ data, masterToken, socketState, reload, reportEr
               className={inputClass}
               type="number"
               step={field.step ?? "1"}
-              value={draft[field.key]}
+              value={draft[field.key] ?? 0}
               onChange={(event) => setDraft({ ...draft, [field.key]: Number(event.target.value) })}
               required
             />

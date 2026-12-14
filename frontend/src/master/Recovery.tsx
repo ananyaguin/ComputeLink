@@ -9,22 +9,26 @@ export function Recovery({ data, now, masterToken, reload, reportError }: PanelP
   const [pending, setPending] = useState("");
   const [last, setLast] = useState<RecoverAck | null>(null);
   const [target, setTarget] = useState("");
+  const [taskId, setTaskId] = useState("");
+  const [outcome, setOutcome] = useState("");
   const names = new Map(data.workers.map((worker) => [worker.id, worker.display_name]));
   const offline = data.workers.filter((worker) => worker.status === "offline");
   const expired = data.tasks.filter((task) => task.attempts.some((attempt) => attempt.status === "expired"));
   const requeued = data.tasks.filter((task) => task.status === "REQUEUED");
   const failed = data.tasks.filter((task) => task.status === "FAILED");
+  const live = data.tasks.filter((task) => task.status === "ASSIGNED" || task.status === "RUNNING");
   const timeline = data.events.filter((event) =>
-    /requeue|offline|failed|expired|reject|recover|disconnect|checkpoint|straggler|reassign/i.test(
+    /requeue|offline|failed|expired|reject|recover|disconnect|checkpoint|straggler|speculative|chaos/i.test(
       `${event.kind} ${event.message}`,
     ),
   );
   const checkpoints = data.events.filter((event) => event.kind === "checkpoint.saved");
-  const reassignments = data.events.filter((event) => event.kind === "task.reassigned");
+  const reassignments = data.events.filter((event) => event.kind === "task.reassigned" || event.kind === "schedule.speculative");
   const actionable = data.tasks.filter((task) => task.status === "FAILED" || task.status === "ASSIGNED" || task.status === "RUNNING");
 
   async function run(name: string, action: () => Promise<void>) {
     setPending(name);
+    setOutcome("");
     try {
       await action();
       await reload();
@@ -65,37 +69,103 @@ export function Recovery({ data, now, masterToken, reload, reportError }: PanelP
           ) : null}
         </div>
       </Card>
-      <Card title="Simulate Worker Disconnect">
+      <Card title="Chaos testing lab">
         <p className="text-sm text-muted">
-          Test operation. It closes the selected worker’s connection and returns unfinished tasks to the queue. It is not a hardware-failure detector. Closing that browser tab does the same thing after the heartbeat timeout.
+          Master-token test actions only. Each control calls the coordinator and shows a real outcome. These are not hardware failure detectors.
         </p>
-        <div className="mt-3 flex flex-wrap items-center gap-3">
-          <select className={inputClass} value={target} onChange={(event) => setTarget(event.target.value)}>
-            <option value="">Select a worker</option>
-            {data.workers
-              .filter((worker) => worker.left_at == null)
-              .map((worker) => (
-                <option key={worker.id} value={worker.id}>
-                  {worker.display_name} · {worker.status}
+        <div className="mt-3 grid gap-3 sm:grid-cols-2">
+          <label className="text-sm">
+            <span className="text-xs text-muted">Worker</span>
+            <select className={`${inputClass} mt-1`} value={target} onChange={(event) => setTarget(event.target.value)}>
+              <option value="">Select a worker</option>
+              {data.workers
+                .filter((worker) => worker.left_at == null)
+                .map((worker) => (
+                  <option key={worker.id} value={worker.id}>
+                    {worker.display_name} · {worker.status}
+                  </option>
+                ))}
+            </select>
+          </label>
+          <label className="text-sm">
+            <span className="text-xs text-muted">In-progress task</span>
+            <select className={`${inputClass} mt-1`} value={taskId} onChange={(event) => setTaskId(event.target.value)}>
+              <option value="">Select a task</option>
+              {live.map((task) => (
+                <option key={task.id} value={task.id}>
+                  {shortId(task.id)} · {task.status} · {task.assigned_worker_id ? names.get(task.assigned_worker_id) ?? shortId(task.assigned_worker_id) : "—"}
                 </option>
               ))}
-          </select>
+            </select>
+          </label>
+        </div>
+        <div className="mt-3 flex flex-wrap gap-2">
           <Button
             tone="warn"
             disabled={pending !== "" || target === ""}
             onClick={() =>
               void run("disconnect", async () => {
-                await api.testDisconnect(data.session.id, masterToken, target);
+                const view = await api.testDisconnect(data.session.id, masterToken, target);
+                setOutcome(`Disconnect · worker ${shortId(view.worker_id)} · ${view.status}`);
               })
             }
           >
-            Simulate Worker Disconnect
+            Disconnect worker
+          </Button>
+          <Button
+            tone="warn"
+            disabled={pending !== "" || target === ""}
+            onClick={() =>
+              void run("slow", async () => {
+                const view = await api.chaosSlowWorker(data.session.id, masterToken, target);
+                setOutcome(`${view.action} · ${view.outcome}`);
+              })
+            }
+          >
+            Simulate slow worker
+          </Button>
+          <Button
+            tone="warn"
+            disabled={pending !== "" || taskId === ""}
+            onClick={() =>
+              void run("expire", async () => {
+                const view = await api.chaosExpireLease(data.session.id, masterToken, taskId);
+                setOutcome(`${view.action} · ${view.outcome}`);
+              })
+            }
+          >
+            Expire lease
+          </Button>
+          <Button
+            tone="warn"
+            disabled={pending !== "" || taskId === ""}
+            onClick={() =>
+              void run("speculate", async () => {
+                const view = await api.chaosSpeculate(data.session.id, masterToken, taskId);
+                setOutcome(`${view.action} · ${view.outcome}`);
+              })
+            }
+          >
+            Speculative reassign
+          </Button>
+          <Button
+            tone="ghost"
+            disabled={pending !== "" || taskId === ""}
+            onClick={() =>
+              void run("invalid", async () => {
+                const view = await api.chaosInvalidResult(data.session.id, masterToken, taskId);
+                setOutcome(`${view.action} · ${view.outcome}`);
+              })
+            }
+          >
+            Invalid result guidance
           </Button>
         </div>
+        {outcome ? <p className="mt-3 text-sm text-accent">{outcome}</p> : null}
       </Card>
       <Card title="Checkpoint and handoff">
         <p className="text-sm text-muted">
-          Hash chain and sum of squares persist validated intermediate state. Mandelbrot stores a row checksum for integrity but restarts the tile on reclaim. Reassignment events show when unfinished work moves to another worker.
+          Hash chain, sum of squares, and Monte Carlo Pi resume from validated checkpoints. Mandelbrot stores a row checksum but restarts the tile on reclaim.
         </p>
         <dl className="mt-3 grid gap-3 sm:grid-cols-2 text-sm">
           <div>
@@ -103,7 +173,7 @@ export function Recovery({ data, now, masterToken, reload, reportError }: PanelP
             <dd className="mt-1 text-xl font-semibold tabular-nums">{checkpoints.length}</dd>
           </div>
           <div>
-            <dt className="text-xs text-muted">Reassignments</dt>
+            <dt className="text-xs text-muted">Reassignments / speculative</dt>
             <dd className="mt-1 text-xl font-semibold tabular-nums">{reassignments.length}</dd>
           </div>
         </dl>

@@ -87,6 +87,15 @@ describe("contributor restoration", () => {
       heartbeatFailed: false,
     })).toBe("disconnected");
     expect(connectionState({
+      online: false,
+      syncing: false,
+      hasTask: true,
+      workerStatus: "online",
+      socket: "open",
+      heartbeatReady: true,
+      heartbeatFailed: false,
+    })).toBe("offline_work");
+    expect(connectionState({
       online: true,
       syncing: true,
       workerStatus: "online",
@@ -101,6 +110,7 @@ describe("contributor restoration", () => {
   it("resumes hash and sum checkpoints and restarts Mandelbrot tiles", () => {
     expect(resumeFrom(task("hash_chain", 4))).toEqual({ step: 4, sum: 9 });
     expect(resumeFrom(task("sum_squares", 4))).toEqual({ step: 4, sum: 9 });
+    expect(resumeFrom(task("monte_carlo_pi", 4))).toEqual({ step: 4, sum: 9 });
     expect(resumeFrom(task("mandelbrot", 4))).toBeNull();
     expect(resumeFrom(task("hash_chain", undefined))).toBeNull();
   });

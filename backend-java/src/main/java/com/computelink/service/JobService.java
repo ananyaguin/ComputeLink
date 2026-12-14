@@ -28,7 +28,7 @@ import org.springframework.web.server.ResponseStatusException;
 @Service
 public class JobService {
 
-    private static final Set<String> KINDS = Set.of("hash_chain", "mandelbrot", "sum_squares", "record_review");
+    private static final Set<String> KINDS = Set.of("hash_chain", "mandelbrot", "sum_squares", "monte_carlo_pi", "record_review");
     private static final Set<String> QUALITIES = Set.of("draft", "standard", "fine");
     private static final TypeReference<Map<String, Object>> MAP = new TypeReference<>() {
     };
@@ -81,6 +81,7 @@ public class JobService {
             case "mandelbrot" -> mandelbrot(session, request, prefs, now);
             case "sum_squares" -> sumSquares(session, request, prefs, now);
             case "hash_chain" -> hashChain(session, request, prefs, now);
+            case "monte_carlo_pi" -> monteCarloPi(session, request, prefs, now);
             case "record_review" -> recordReview(session, request, prefs, now);
             default -> throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "unsupported job kind");
         };
@@ -223,6 +224,16 @@ public class JobService {
         return ranged(session, request, prefs, now, "hash_chain", "Hash chain");
     }
 
+    private Job monteCarloPi(Session session, Wire.JobRequest request, Settings prefs, LocalDateTime now) {
+        if (request.totalUnits() == null || request.chunkSize() == null) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Monte Carlo Pi jobs need total_units and chunk_size");
+        }
+        if (request.totalUnits() > 5_000_000) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Monte Carlo Pi jobs are limited to 5000000 samples");
+        }
+        return ranged(session, request, prefs, now, "monte_carlo_pi", "Monte Carlo Pi");
+    }
+
     private Job ranged(Session session, Wire.JobRequest request, Settings prefs, LocalDateTime now, String kind, String fallbackName) {
         if (request.chunkSize() > prefs.getMaxChunk()) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "chunk size exceeds the limit of " + prefs.getMaxChunk());
@@ -245,7 +256,7 @@ public class JobService {
         job.setStatus(Job.QUEUED);
         job.setTotalUnits(request.totalUnits());
         job.setChunkSize(request.chunkSize());
-        job.setSeed("hash_chain".equals(kind) ? kit.randomSeed() : 0);
+        job.setSeed("hash_chain".equals(kind) || "monte_carlo_pi".equals(kind) ? kit.randomSeed() : 0);
         job.setCreatedAt(now);
         describe(job, request);
         jobs.save(job);

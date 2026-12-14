@@ -7,7 +7,7 @@ import { Button, Card, Empty, Field, Pill, inputClass } from "../ui";
 import type { ImageTile, ProjectInfo, WorkloadInfo } from "../types";
 import type { PanelProps } from "./props";
 
-type Kind = "mandelbrot" | "hash_chain" | "sum_squares" | "record_review";
+type Kind = "mandelbrot" | "hash_chain" | "sum_squares" | "monte_carlo_pi" | "record_review";
 type Quality = "draft" | "standard" | "fine";
 
 const qualityIters: Record<Quality, number> = { draft: 40, standard: 80, fine: 160 };
@@ -26,6 +26,8 @@ function kindLabel(kind: string): string {
       return "Hash chain";
     case "sum_squares":
       return "Sum of squares";
+    case "monte_carlo_pi":
+      return "Monte Carlo Pi";
     case "record_review":
       return "Record review (human)";
     default:
@@ -110,7 +112,7 @@ export function Jobs({ data, now, masterToken, reload, reportError }: PanelProps
           tiles,
           quality,
         });
-      } else if (kind === "hash_chain" || kind === "sum_squares") {
+      } else if (kind === "hash_chain" || kind === "sum_squares" || kind === "monte_carlo_pi") {
         await api.createJob(data.session.id, masterToken, {
           ...shared,
           total_units: total,
@@ -249,18 +251,22 @@ export function Jobs({ data, now, masterToken, reload, reportError }: PanelProps
                       ? "hash_chain"
                       : next === "sum_squares"
                         ? "sum_squares"
-                        : next === "record_review"
-                          ? "record_review"
-                          : "mandelbrot";
+                        : next === "monte_carlo_pi"
+                          ? "monte_carlo_pi"
+                          : next === "record_review"
+                            ? "record_review"
+                            : "mandelbrot";
                   setKind(kindNext);
                   setName(
                     kindNext === "mandelbrot"
                       ? "Mandelbrot set"
                       : kindNext === "sum_squares"
                         ? "Sum of squares"
-                        : kindNext === "record_review"
-                          ? "Record review"
-                          : "Range scan",
+                        : kindNext === "monte_carlo_pi"
+                          ? "Monte Carlo Pi"
+                          : kindNext === "record_review"
+                            ? "Record review"
+                            : "Range scan",
                   );
                 }}
               >
@@ -309,12 +315,12 @@ export function Jobs({ data, now, masterToken, reload, reportError }: PanelProps
                   <input className={inputClass} type="number" min={1} max={500} value={tiles} onChange={(event) => setTiles(Number(event.target.value))} required />
                 </Field>
               </>
-            ) : kind === "hash_chain" || kind === "sum_squares" ? (
+            ) : kind === "hash_chain" || kind === "sum_squares" || kind === "monte_carlo_pi" ? (
               <>
-                <Field label="Total steps">
+                <Field label={kind === "monte_carlo_pi" ? "Total samples" : "Total steps"}>
                   <input className={inputClass} type="number" min={1} value={total} onChange={(event) => setTotal(Number(event.target.value))} required />
                 </Field>
-                <Field label="Steps per task" hint={chunk > 0 ? `${Math.ceil(total / chunk)} tasks` : ""}>
+                <Field label={kind === "monte_carlo_pi" ? "Samples per task" : "Steps per task"} hint={chunk > 0 ? `${Math.ceil(total / chunk)} tasks` : ""}>
                   <input className={inputClass} type="number" min={1} value={chunk} onChange={(event) => setChunk(Number(event.target.value))} required />
                 </Field>
               </>
@@ -385,9 +391,9 @@ export function Jobs({ data, now, masterToken, reload, reportError }: PanelProps
                   </Button>
                 ) : null}
               </div>
-              {job.kind === "hash_chain" || job.kind === "sum_squares" ? (
+              {job.kind === "hash_chain" || job.kind === "sum_squares" || job.kind === "monte_carlo_pi" ? (
                 <p className="mt-1 text-xs text-muted">
-                  {job.total_units.toLocaleString()} steps · {job.chunk_size.toLocaleString()} per task · seed {job.seed}
+                  {job.total_units.toLocaleString()} {job.kind === "monte_carlo_pi" ? "samples" : "steps"} · {job.chunk_size.toLocaleString()} per task · seed {job.seed}
                 </p>
               ) : null}
               {job.params ? (
@@ -428,7 +434,13 @@ export function Jobs({ data, now, masterToken, reload, reportError }: PanelProps
                   ) : null}
                 </div>
               ) : null}
-              {job.assembled?.kind === "hash_chain" || job.assembled?.kind === "sum_squares" ? (
+              {job.assembled?.kind === "monte_carlo_pi" ? (
+                <p className="mt-3 text-sm">
+                  π estimate {(job.assembled.pi_estimate ?? 0).toFixed(6)} · hits {job.assembled.hits?.toLocaleString()} / samples{" "}
+                  {job.assembled.samples?.toLocaleString()}
+                </p>
+              ) : null}
+              {job.assembled?.kind === "hash_chain" || job.assembled?.kind === "sum_squares" || job.assembled?.kind === "monte_carlo_pi" ? (
                 <details className="mt-3">
                   <summary className="cursor-pointer text-sm">Verified output ({job.assembled.chunks.length} chunks)</summary>
                   <pre className="mt-2 max-h-48 overflow-auto rounded-lg bg-ink p-3 font-mono text-xs">

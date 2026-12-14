@@ -71,6 +71,13 @@ export type ImageTile = {
 
 export type Assembled =
   | { kind: "hash_chain" | "sum_squares"; chunks: { start: number; end: number; value: number }[] }
+  | {
+      kind: "monte_carlo_pi";
+      chunks: { start: number; end: number; value: number }[];
+      hits?: number;
+      samples?: number;
+      pi_estimate?: number;
+    }
   | { kind: "mandelbrot"; width: number; height: number; max_iter: number; zoom?: number; cols?: number; rows?: number };
 
 export type Job = {
@@ -148,6 +155,7 @@ export type Settings = {
   max_tasks_per_job: number;
   benchmark_iters: number;
   max_inflight: number;
+  scheduler_mode?: string | null;
 };
 
 export type Config = {

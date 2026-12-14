@@ -3,7 +3,7 @@ import type { SocketState } from "./socket";
 
 export type MembershipState = "none" | "active" | "left" | "removed";
 export type RestoreAction = "dashboard" | "reconnect" | "join" | "removed";
-export type ConnectionState = "online" | "connecting" | "disconnected" | "syncing";
+export type ConnectionState = "online" | "connecting" | "disconnected" | "syncing" | "offline_work" | "sync_failed";
 export type WorkState = "waiting" | "executing" | "paused" | "left";
 export type Headline =
   | "connecting"
@@ -12,6 +12,8 @@ export type Headline =
   | "executing"
   | "disconnected"
   | "syncing"
+  | "offline_work"
+  | "sync_failed"
   | "paused"
   | "left";
 
@@ -42,21 +44,26 @@ export function restoreAction(input: {
 export function connectionState(input: {
   online: boolean;
   syncing: boolean;
+  syncFailed?: boolean;
+  hasTask?: boolean;
   workerStatus: WorkerStatus;
   socket: SocketState;
   heartbeatReady: boolean;
   heartbeatFailed: boolean;
 }): ConnectionState {
   const down = !input.online || input.heartbeatFailed || input.workerStatus === "offline";
+  if (input.syncFailed && !input.syncing) return "sync_failed";
   switch (input.socket) {
     case "unauthorized":
       return "disconnected";
     case "connecting":
     case "closed":
+      if (down && input.hasTask) return "offline_work";
       if (down) return "disconnected";
       if (input.syncing) return "syncing";
       return "connecting";
     case "open":
+      if (down && input.hasTask) return "offline_work";
       if (down) return "disconnected";
       if (input.syncing) return "syncing";
       if (!input.heartbeatReady) return "connecting";
@@ -91,12 +98,16 @@ export function headline(work: WorkState, connection: ConnectionState): Headline
     case "paused":
       return "paused";
     case "executing":
+      if (connection === "offline_work") return "offline_work";
       if (connection === "disconnected") return "disconnected";
       if (connection === "syncing") return "syncing";
+      if (connection === "sync_failed") return "sync_failed";
       return "executing";
     case "waiting":
+      if (connection === "offline_work") return "offline_work";
       if (connection === "disconnected") return "disconnected";
       if (connection === "syncing") return "syncing";
+      if (connection === "sync_failed") return "sync_failed";
       if (connection === "connecting") return "connecting";
       return "waiting";
     default: {
@@ -111,15 +122,19 @@ export function headlineLabel(value: Headline): string {
     case "connecting":
       return "Connecting";
     case "online":
-      return "Online";
+      return "Connected";
     case "waiting":
       return "Waiting for work";
     case "executing":
       return "Executing task";
     case "disconnected":
       return "Temporarily disconnected";
+    case "offline_work":
+      return "Working offline";
     case "syncing":
-      return "Synchronising offline results";
+      return "Synchronizing";
+    case "sync_failed":
+      return "Failed synchronization";
     case "paused":
       return "Paused";
     case "left":
@@ -134,13 +149,17 @@ export function headlineLabel(value: Headline): string {
 export function connectionLabel(value: ConnectionState): string {
   switch (value) {
     case "online":
-      return "Online";
+      return "Connected";
     case "connecting":
       return "Connecting";
     case "disconnected":
       return "Temporarily disconnected";
+    case "offline_work":
+      return "Working offline";
     case "syncing":
-      return "Synchronising offline results";
+      return "Synchronizing";
+    case "sync_failed":
+      return "Failed synchronization";
     default: {
       const unexpected: never = value;
       return unexpected;
@@ -170,7 +189,7 @@ export function canClaimWork(input: {
 }
 
 export function resumeFrom(task: ClaimedTask): { step: number; sum: number } | null {
-  if (task.kind !== "hash_chain" && task.kind !== "sum_squares") return null;
+  if (task.kind !== "hash_chain" && task.kind !== "sum_squares" && task.kind !== "monte_carlo_pi") return null;
   if (task.checkpoint_step == null || task.checkpoint_sum == null) return null;
   return { step: task.checkpoint_step, sum: task.checkpoint_sum };
 }

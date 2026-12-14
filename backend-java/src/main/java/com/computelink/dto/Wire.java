@@ -293,11 +293,63 @@ public final class Wire {
             int maxChunk,
             int maxTasksPerJob,
             int benchmarkIters,
-            int maxInflight
+            int maxInflight,
+            String schedulerMode
     ) {
     }
 
     public record ConfigView(String lanIp, int frontendPort, int backendPort, String note, String scheduler) {
+    }
+
+    public record ScheduleModeRequest(@NotBlank @Size(max = 16) String mode) {
+    }
+
+    public record ScheduleModeView(String mode, String source, String note) {
+    }
+
+    public record ChaosActionRequest(
+            @Size(min = 8, max = 32) String workerId,
+            @Size(min = 8, max = 32) String taskId
+    ) {
+    }
+
+    public record ChaosActionView(boolean ok, String action, String outcome, String taskId, String workerId) {
+    }
+
+    public record BenchmarkTrialRequest(
+            @NotBlank @Size(max = 16) String mode,
+            @NotBlank @Size(max = 32) String workload,
+            @Size(max = 32) String jobId,
+            @Min(0) @Max(10_000) int workerCount,
+            @Min(0) @Max(100_000) int taskCount,
+            @Min(0) @Max(100_000) int completedTasks,
+            @Min(0) @Max(100_000) int failedTasks,
+            @Min(0) @Max(100_000) int stragglerEvents,
+            @DecimalMin("0") @DecimalMax("86400000") Double wallMs,
+            @DecimalMin("0") @DecimalMax("86400000") Double medianTaskMs,
+            @DecimalMin("0") @DecimalMax("86400000") Double averageTaskMs,
+            @DecimalMin("0") @DecimalMax("86400000") Double singleDeviceBaselineMs,
+            @Size(max = 500) String note
+    ) {
+    }
+
+    public record BenchmarkTrialView(
+            String id,
+            String mode,
+            String workload,
+            String jobId,
+            int workerCount,
+            int taskCount,
+            int completedTasks,
+            int failedTasks,
+            int stragglerEvents,
+            Double wallMs,
+            Double medianTaskMs,
+            Double averageTaskMs,
+            Double singleDeviceBaselineMs,
+            String note,
+            String createdAt
+    ) {
     }
 
     public record ScheduleReport(

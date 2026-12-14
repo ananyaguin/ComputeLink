@@ -5,6 +5,7 @@ import { clearAccount, clearMaster, loadAccount, loadMaster, saveMaster, type Ma
 import { BrandMark, Button, Field, Icon, Pill, Skeleton, inputClass, type IconName } from "../ui";
 import { Analytics } from "./Analytics";
 import { Assistant } from "./Assistant";
+import { BenchmarkLab } from "./BenchmarkLab";
 import { Fleet } from "./Fleet";
 import { Jobs } from "./Jobs";
 import { Overview } from "./Overview";
@@ -18,14 +19,15 @@ import type { Config, DashboardData, MemberSession } from "../types";
 
 const TABS = [
   ["overview", "Overview", "overview"],
-  ["jobs", "Job Management", "jobs"],
   ["fleet", "Contributors", "fleet"],
+  ["scheduler", "Live Network", "scheduler"],
+  ["assistant", "AI Intelligence", "scheduler"],
+  ["benchmark", "Benchmark Lab", "analytics"],
+  ["recovery", "Recovery Lab", "recovery"],
+  ["jobs", "Workloads", "jobs"],
   ["tasks", "Task Monitor", "tasks"],
-  ["reviews", "Submissions & Reviews", "analytics"],
-  ["scheduler", "Network Monitor", "scheduler"],
-  ["assistant", "AI Assistant", "scheduler"],
-  ["recovery", "Failure Recovery", "recovery"],
-  ["analytics", "Results & Artifacts", "analytics"],
+  ["reviews", "Reviews", "analytics"],
+  ["analytics", "Results", "analytics"],
   ["settings", "Settings", "settings"],
 ] as const;
 
@@ -407,6 +409,8 @@ function Panel({ tab, props }: { tab: TabId; props: PanelProps }) {
       return <Scheduler {...props} />;
     case "assistant":
       return <Assistant {...props} />;
+    case "benchmark":
+      return <BenchmarkLab {...props} />;
     case "recovery":
       return <Recovery {...props} />;
     case "analytics":

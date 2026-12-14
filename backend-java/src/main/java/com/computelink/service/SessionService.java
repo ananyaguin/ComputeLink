@@ -276,8 +276,39 @@ public class SessionService {
         return settingsView(row);
     }
 
+    @Transactional
+    public Wire.ScheduleModeView setScheduleMode(String sessionId, String masterToken, String mode) {
+        Session session = requireMaster(sessionId, masterToken);
+        String normalized = Schedule.normalize(mode);
+        Settings row = kit.settings();
+        row.setSchedulerMode(normalized);
+        log(session, "schedule.mode", "Scheduler mode set to " + normalized);
+        kit.publish(session.getId(), "session");
+        return effectiveScheduleMode();
+    }
+
+    @Transactional(readOnly = true)
+    public Wire.ScheduleModeView scheduleMode(String sessionId, String masterToken) {
+        requireMaster(sessionId, masterToken);
+        return effectiveScheduleMode();
+    }
+
+    @Transactional(readOnly = true)
+    public Wire.ScheduleModeView effectiveScheduleMode() {
+        Settings row = kit.settings();
+        if (row.getSchedulerMode() != null && !row.getSchedulerMode().isBlank()) {
+            return new Wire.ScheduleModeView(
+                    Schedule.normalize(row.getSchedulerMode()),
+                    "settings",
+                    "Override stored in coordinator settings."
+            );
+        }
+        return new Wire.ScheduleModeView(advisor.mode(), "env", "Using COMPUTELINK_SCHEDULER / process default.");
+    }
+
     @Transactional(readOnly = true)
     public Wire.ConfigView config() {
+        Wire.ScheduleModeView mode = effectiveScheduleMode();
         return new Wire.ConfigView(
                 lanIp(),
                 frontendPort(),
@@ -285,7 +316,7 @@ public class SessionService {
                 "Share the join URL that uses this LAN address. localhost only opens on the master computer. "
                         + "Other devices must be on the same Wi-Fi. Set SWARM_LAN_IP if the detected address is not your Wi-Fi interface. "
                         + "Allow incoming connections for Node if macOS asks.",
-                advisor.mode()
+                mode.mode()
         );
     }
 
@@ -306,7 +337,8 @@ public class SessionService {
                 row.getMaxChunk(),
                 row.getMaxTasksPerJob(),
                 row.getBenchmarkIters(),
-                row.getMaxInflight()
+                row.getMaxInflight(),
+                row.getSchedulerMode()
         );
     }
 

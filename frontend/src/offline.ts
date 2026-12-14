@@ -26,7 +26,7 @@ export function shouldDropQueuedResult(status: number): boolean {
 }
 
 export function workloadStoresCheckpoint(kind: string): boolean {
-  return kind === "hash_chain" || kind === "sum_squares";
+  return kind === "hash_chain" || kind === "sum_squares" || kind === "monte_carlo_pi";
 }
 
 function checkpointKey(workerId: string): string {
