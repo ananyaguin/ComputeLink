@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { api } from "../api";
 import { CLOSED_PAGE, headlineLabel, type Headline } from "../contributor";
+import { DeviceAssessmentPanel } from "./DeviceAssessment";
 import { formatMs, shortId } from "../format";
 import type { DeviceInfo } from "../device";
 import { pendingResultCount, type RecoverySnapshot, type SyncStats } from "../offline";
@@ -657,59 +658,46 @@ export function ContributorWorkspace(props: {
 
         {tab === "device" ? (
           <section className="rounded-2xl border border-line bg-card/90 p-4">
-            <h2 className="text-sm font-semibold">My Device</h2>
-            <p className="mt-2 text-sm text-muted">
-              Labels mark how each metric was obtained. Logical processors are a browser report, not CPU utilisation. A memory figure is a browser hint, not free RAM.
-            </p>
+            <DeviceAssessmentPanel
+              device={props.device}
+              benchmarkMs={props.benchmarkMs}
+              connection={props.connection}
+              online={props.online}
+              offer={props.offers.find((row) => row.contributing) ?? props.offers[0] ?? null}
+            />
             <details className="mt-4">
-              <summary className="cursor-pointer text-base font-semibold">Advanced Device Diagnostics</summary>
-              <dl className="mt-4 grid gap-3 text-sm sm:grid-cols-2">
-                <Diag label="Logical processors" value={props.device.hardware_concurrency == null ? "Unavailable" : String(props.device.hardware_concurrency)} source="Browser reported" />
-                <Diag
-                  label="Device memory estimate"
-                  value={props.device.device_memory_gb == null ? "Unavailable" : `${props.device.device_memory_gb} GB`}
-                  source={props.device.memory_source === "deviceMemory" ? "navigator.deviceMemory (coarse)" : "Unavailable"}
-                />
-                <Diag
-                  label="JS heap"
-                  value={props.device.js_heap_mb == null ? "Unavailable" : `${props.device.js_heap_mb} MB`}
-                  source="performance.memory when supported"
-                />
-                <Diag
-                  label="GPU / WebGPU"
-                  value={props.device.gpu_available ? props.device.gpu_adapter ?? "Adapter available" : "Unavailable"}
-                  source="navigator.gpu adapter probe"
-                />
-                <Diag label="Browser" value={props.device.browser || props.creds.browser || "Unavailable"} source="Browser reported" />
-                <Diag label="Platform estimate" value={props.device.device_type} source="Estimated" />
+              <summary className="cursor-pointer text-sm font-medium text-muted">Connection &amp; sync details</summary>
+              <dl className="mt-3 grid gap-3 text-sm sm:grid-cols-2">
                 <Diag label="Worker connection" value={props.connection} source="Measured via coordinator" />
-                <Diag label="Benchmark" value={props.benchmarkMs == null ? "Unavailable" : formatMs(props.benchmarkMs)} source="Measured" />
-                <Diag label="Last heartbeat" value={props.heartbeatAt || "Unavailable"} source="Measured" />
+                <Diag label="Last heartbeat" value={props.heartbeatAt || "Not available"} source="Measured" />
                 <Diag label="Pending offline results" value={String(pendingOffline)} source="IndexedDB outbox" />
+                <Diag label="Platform" value={props.device.device_type} source="Estimated from user agent" />
               </dl>
-              <p className="mt-3 text-xs text-muted">{props.device.logical_processors_note}</p>
             </details>
           </section>
         ) : null}
 
         {tab === "ai" ? (
           <div className="space-y-3">
-            {props.offers.filter((offer) => offer.assessment).length === 0 ? (
-              <p className="text-sm text-muted">AI assessments appear after the coordinator evaluates your device against published jobs.</p>
+            {props.offers.length === 0 ? (
+              <p className="text-sm text-muted">Select a published job to see device assessment for that workload.</p>
             ) : (
-              props.offers
-                .filter((offer) => offer.assessment)
-                .map((offer) => (
-                  <section key={offer.job_id} className="rounded-2xl border border-line bg-card/90 p-4 text-sm">
-                    <p className="font-medium">{offer.job_name}</p>
-                    <p className="mt-1">{offer.assessment?.summary}</p>
-                    <p className="mt-1 text-muted">{offer.assessment?.resource_note}</p>
-                    <p className="text-muted">Recommended size · {offer.assessment?.recommended_task_size}</p>
-                    <p className="text-muted">Duration · {offer.assessment?.duration_note}</p>
-                    {offer.assessment?.warning ? <p className="mt-1 text-warn">{offer.assessment.warning}</p> : null}
-                    <p className="mt-2 text-xs text-muted">Source · {offer.assessment?.source}</p>
-                  </section>
-                ))
+              props.offers.map((offer) => (
+                <section key={offer.job_id} className="rounded-2xl border border-line bg-card/90 p-4">
+                  <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                    <p className="text-sm font-medium">{offer.job_name}</p>
+                    <span className="text-xs text-muted">{offer.category_label}</span>
+                  </div>
+                  <DeviceAssessmentPanel
+                    device={props.device}
+                    benchmarkMs={props.benchmarkMs}
+                    connection={props.connection}
+                    online={props.online}
+                    offer={offer}
+                    compact
+                  />
+                </section>
+              ))
             )}
           </div>
         ) : null}
@@ -784,67 +772,32 @@ export function ContributorWorkspace(props: {
 
       {selectedOffer ? (
         <div className="fixed inset-0 z-30 flex items-end justify-center bg-ink/70 p-4 sm:items-center" onClick={() => { setSelectedOffer(null); setAssessOpen(false); }}>
-          <div className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-2xl border border-line bg-card p-5" onClick={(event) => event.stopPropagation()}>
+          <div
+            className={`max-h-[90vh] w-full overflow-y-auto rounded-2xl border border-line bg-card p-5 ${assessOpen ? "max-w-2xl" : "max-w-lg"}`}
+            onClick={(event) => event.stopPropagation()}
+          >
             <p className="text-xs text-muted">{selectedOffer.project_name} · {selectedOffer.category_label} · {selectedOffer.work_mode}</p>
             <h2 className="mt-1 text-xl font-semibold">{selectedOffer.job_name}</h2>
-            <dl className="mt-3 space-y-2 text-sm">
-              <div><dt className="text-muted">Selected job</dt><dd>{selectedOffer.job_name} ({selectedOffer.kind})</dd></div>
-              <div><dt className="text-muted">Purpose</dt><dd>{selectedOffer.purpose}</dd></div>
-              <div><dt className="text-muted">Expected task type</dt><dd>{selectedOffer.calculates}</dd></div>
-              <div><dt className="text-muted">Required resources</dt><dd>{selectedOffer.requirements_note || `${selectedOffer.min_cores} logical processors`}</dd></div>
-              <div><dt className="text-muted">Device suitability</dt><dd>{selectedOffer.eligibility}</dd></div>
-              {!selectedOffer.eligible ? (
-                <div><dt className="text-muted">Compatibility</dt><dd className="text-warn">{selectedOffer.eligibility}</dd></div>
-              ) : null}
-            </dl>
-            {assessOpen ? (
-              <div className="mt-4 space-y-3 rounded-xl border border-line bg-ink/40 p-3 text-sm">
-                <p className="font-medium">Device capability confirmation</p>
-                <div>
-                  <p className="text-xs uppercase tracking-wide text-muted">CPU</p>
-                  <p>Logical processors · {props.device.hardware_concurrency == null ? "Unavailable" : props.device.hardware_concurrency} (browser-reported)</p>
-                  <p className="text-muted">Benchmark · {props.benchmarkMs == null ? "Not measured yet" : formatMs(props.benchmarkMs)}</p>
-                  <p className="text-muted">Suitability · {selectedOffer.eligible ? "Meets published CPU requirements" : selectedOffer.eligibility}</p>
-                </div>
-                <div>
-                  <p className="text-xs uppercase tracking-wide text-muted">Memory</p>
-                  <p>
-                    Device memory estimate ·{" "}
-                    {props.device.device_memory_gb == null ? "Unavailable" : `${props.device.device_memory_gb} GB`}
-                    {props.device.memory_source === "deviceMemory" ? " (navigator.deviceMemory, coarse)" : ""}
-                  </p>
-                  <p className="text-muted">
-                    JavaScript heap · {props.device.js_heap_mb == null ? "Unavailable" : `${props.device.js_heap_mb} MB`} (browser JS heap, not physical RAM)
-                  </p>
-                </div>
-                <div>
-                  <p className="text-xs uppercase tracking-wide text-muted">GPU</p>
-                  <p>WebGPU API · {"gpu" in navigator ? "Present" : "Not present"}</p>
-                  <p>Adapter detected · {props.device.gpu_available ? props.device.gpu_adapter ?? "Yes" : "No"}</p>
-                  <p className="text-muted">GPU memory size and utilization are not exposed by this browser.</p>
-                </div>
-                <div>
-                  <p className="text-xs uppercase tracking-wide text-muted">Network</p>
-                  <p>Coordinator · {props.connection}</p>
-                  <p>Online · {props.online ? "Yes" : "No"} · Sync · {pendingOffline > 0 ? `${pendingOffline} pending` : "Clear"}</p>
-                </div>
-                {selectedOffer.assessment ? (
-                  <div className="border-t border-line pt-3">
-                    <p className="font-medium">AI advice (non-authoritative)</p>
-                    <p className="mt-1">{selectedOffer.assessment.summary}</p>
-                    <p className="mt-1 text-muted">{selectedOffer.assessment.resource_note}</p>
-                    <p className="text-muted">Duration · {selectedOffer.assessment.duration_note}</p>
-                    {selectedOffer.assessment.warning ? <p className="mt-1 text-warn">{selectedOffer.assessment.warning}</p> : null}
-                    <p className="mt-2 text-xs text-muted">Source · {selectedOffer.assessment.source}. AI cannot authorize work.</p>
-                  </div>
-                ) : null}
-              </div>
-            ) : (
-              <dl className="mt-3 space-y-2 text-sm">
-                <div><dt className="text-muted">Input</dt><dd>{selectedOffer.input_note}</dd></div>
-                <div><dt className="text-muted">Output</dt><dd>{selectedOffer.output_note}</dd></div>
-                <div><dt className="text-muted">Privacy</dt><dd>{selectedOffer.privacy}</dd></div>
+            {!assessOpen ? (
+              <dl className="mt-3 grid gap-2 text-sm sm:grid-cols-2">
+                <div><dt className="text-xs text-muted">Workload</dt><dd>{selectedOffer.kind}</dd></div>
+                <div><dt className="text-xs text-muted">Required resources</dt><dd>{selectedOffer.requirements_note || `${selectedOffer.min_cores} logical processors`}</dd></div>
+                <div><dt className="text-xs text-muted">Purpose</dt><dd>{selectedOffer.purpose}</dd></div>
+                <div><dt className="text-xs text-muted">Suitability</dt><dd>{selectedOffer.eligibility}</dd></div>
+                <div><dt className="text-xs text-muted">Input</dt><dd>{selectedOffer.input_note}</dd></div>
+                <div><dt className="text-xs text-muted">Output</dt><dd>{selectedOffer.output_note}</dd></div>
               </dl>
+            ) : (
+              <div className="mt-4">
+                <DeviceAssessmentPanel
+                  device={props.device}
+                  benchmarkMs={props.benchmarkMs}
+                  connection={props.connection}
+                  online={props.online}
+                  offer={selectedOffer}
+                  compact
+                />
+              </div>
             )}
             <div className="mt-4 flex flex-wrap gap-2">
               {assessOpen ? (
@@ -882,11 +835,7 @@ export function ContributorWorkspace(props: {
                 </>
               ) : (
                 <>
-                  <Button
-                    onClick={() => setAssessOpen(true)}
-                  >
-                    Continue to device check
-                  </Button>
+                  <Button onClick={() => setAssessOpen(true)}>Continue to device check</Button>
                   <Button tone="ghost" onClick={() => { setSelectedOffer(null); setAssessOpen(false); }}>
                     Close
                   </Button>

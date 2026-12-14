@@ -418,18 +418,20 @@ describe("Returning contributor", () => {
     await vi.waitFor(() => expect(window.location.pathname).toBe("/account"));
   });
 
-  it("keeps diagnostics collapsed and shows them on request", async () => {
+  it("shows device assessment cards on My Device", async () => {
     storeAccount();
     storeWorker();
     activeMembership();
     render(<Join sessionId="" token="invite-token" />);
     fireEvent.click(await screen.findByRole("button", { name: "My Device" }));
-    const details = (await screen.findByText("Advanced Device Diagnostics")).closest("details");
+    expect(await screen.findByTestId("device-assessment")).toBeTruthy();
+    expect(screen.getByText("CPU")).toBeTruthy();
+    expect(screen.getByText("Memory")).toBeTruthy();
+    expect(screen.getByText("GPU")).toBeTruthy();
+    expect(screen.getByText("Browser")).toBeTruthy();
+    expect(screen.getByText(/AI Device Assessment/i)).toBeTruthy();
+    const details = screen.getByText("Connection & sync details").closest("details");
     expect(details?.open).toBe(false);
-    fireEvent.click(screen.getByText("Advanced Device Diagnostics"));
-    expect(details?.open).toBe(true);
-    expect(screen.getByText("Logical processors")).toBeTruthy();
-    expect(screen.getByText(/not CPU utilisation/)).toBeTruthy();
   });
 
   it("shows published jobs and does not claim until the contributor starts", async () => {
