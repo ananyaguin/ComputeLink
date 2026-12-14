@@ -96,6 +96,7 @@ export type Job = {
   published?: boolean;
   paused?: boolean;
   workload_version?: string;
+  work_mode?: string;
   requirements?: { min_cores?: number; min_memory_gb?: number; gpu?: boolean; estimate?: string } | null;
 };
 
@@ -251,6 +252,9 @@ export type ClaimedTask = {
   y1?: number;
   checkpoint_step?: number;
   checkpoint_sum?: number;
+  text?: string;
+  draft?: string;
+  instructions?: string;
 };
 
 export type Heartbeat = {
@@ -297,6 +301,48 @@ export type Offer = {
   task_count: number;
   completed_tasks: number;
   status: string;
+  work_mode?: string;
+};
+
+export type Assessment = {
+  source: string;
+  suitable: boolean;
+  summary: string;
+  task_size: string;
+  gpu: string;
+  duration: string;
+  warnings: string[];
+};
+
+export type ReviewEvent = { action: string; note: string; created_at: string };
+
+export type Submission = {
+  id: string;
+  task_id: string;
+  job_id: string;
+  job_name: string;
+  kind: string;
+  work_mode: string;
+  worker_id: string;
+  contributor: string;
+  status: string;
+  body: string;
+  created_at: string;
+  history: ReviewEvent[];
+};
+
+export type Notice = {
+  id: number;
+  kind: string;
+  message: string;
+  created_at: string;
+  read: boolean;
+};
+
+export type AssistantReply = {
+  source: string;
+  answer: string;
+  evidence: string[];
 };
 
 export type WorkItem = {

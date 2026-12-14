@@ -9,12 +9,14 @@ export function NetworkBackdrop() {
     const context = canvas?.getContext("2d");
     if (!canvas || !context) return;
     const media = window.matchMedia?.("(prefers-reduced-motion: reduce)");
+    const small = window.matchMedia?.("(max-width: 640px)");
     let frame = 0;
     let alive = true;
-    const nodes = Array.from({ length: 18 }, (_, index) => ({
+    const count = small?.matches ? 8 : 18;
+    const nodes = Array.from({ length: count }, (_, index) => ({
       x: (index * 53) % 100,
       y: (index * 31) % 100,
-      phase: index / 18,
+      phase: index / count,
     }));
     const draw = (time: number) => {
       if (!alive) return;
@@ -69,19 +71,25 @@ export function NetworkBackdrop() {
         context.arc(point.x, point.y, index % 7 === 0 ? 2.2 : 1.5, 0, Math.PI * 2);
         context.fill();
       });
-      if (!reduced) frame = window.requestAnimationFrame(draw);
+      if (!reduced && document.visibilityState !== "hidden") frame = window.requestAnimationFrame(draw);
     };
     frame = window.requestAnimationFrame(draw);
     const redraw = () => {
       window.cancelAnimationFrame(frame);
       frame = window.requestAnimationFrame(draw);
     };
+    const onHide = () => {
+      if (document.visibilityState === "hidden") window.cancelAnimationFrame(frame);
+      else redraw();
+    };
     window.addEventListener("resize", redraw);
+    document.addEventListener("visibilitychange", onHide);
     media?.addEventListener("change", redraw);
     return () => {
       alive = false;
       window.cancelAnimationFrame(frame);
       window.removeEventListener("resize", redraw);
+      document.removeEventListener("visibilitychange", onHide);
       media?.removeEventListener("change", redraw);
     };
   }, []);

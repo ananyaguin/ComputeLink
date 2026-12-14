@@ -68,6 +68,9 @@ public class Job {
     @Column(name = "workload_version", nullable = false, length = 16)
     private String workloadVersion = "1";
 
+    @Column(name = "work_mode", nullable = false, length = 16)
+    private String workMode = "automatic";
+
     @JdbcTypeCode(SqlTypes.LONGVARCHAR)
     @Column(name = "requirements_json")
     private String requirementsJson;
@@ -231,6 +234,14 @@ public class Job {
 
     public void setWorkloadVersion(String workloadVersion) {
         this.workloadVersion = workloadVersion;
+    }
+
+    public String getWorkMode() {
+        return workMode;
+    }
+
+    public void setWorkMode(String workMode) {
+        this.workMode = workMode;
     }
 
     public String getRequirementsJson() {

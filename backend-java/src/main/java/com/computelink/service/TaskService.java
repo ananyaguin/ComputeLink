@@ -60,6 +60,7 @@ public class TaskService {
     private final TaskCheckpointRepository checkpoints;
     private final ScheduleObservationRepository observations;
     private final ObjectMapper json;
+    private final ReviewService reviews;
 
     public TaskService(
             CoordinatorKit kit,
@@ -73,7 +74,8 @@ public class TaskService {
             TaskCheckpointRepository checkpoints,
             ScheduleObservationRepository observations,
             ObjectMapper json,
-            AiAdvisor advisor
+            AiAdvisor advisor,
+            ReviewService reviews
     ) {
         this.kit = kit;
         this.advisor = advisor;
@@ -87,6 +89,7 @@ public class TaskService {
         this.telemetry = telemetry;
         this.eventLogs = eventLogs;
         this.json = json;
+        this.reviews = reviews;
     }
 
     public long completedAttempts(String workerId) {
@@ -392,6 +395,8 @@ public class TaskService {
                     payloadText = Base64.getEncoder().encodeToString(raw);
                 }
             }
+        } else if ("text_review".equals(job.getKind())) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "This task is submitted as edited text, not a number.");
         } else {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, Workloads.find(job.getKind()) == null ? "unsupported job kind" : Workloads.ADAPTER_MISSING);
         }
@@ -418,6 +423,10 @@ public class TaskService {
             task.setLeaseToken(null);
             task.setLeaseExpiresAt(null);
             kit.log(job.getSession(), "task.completed", "Task " + task.getId().substring(0, 8) + " completed");
+            String summary = "mandelbrot".equals(job.getKind())
+                    ? "Tile checksum accepted. The owner can inspect the assembled image. This is not an approval."
+                    : "Java checked the value " + request.value() + ". Owner approval is still required.";
+            reviews.record(task, worker, attempt.getId(), summary);
         } else {
             attempt.setStatus(TaskAttempt.REJECTED);
             task.setStatus(Task.FAILED);
@@ -434,6 +443,56 @@ public class TaskService {
         refresh(job);
         kit.publish(job.getSession().getId(), "all");
         return new Wire.ResultView(valid, task.getStatus(), task.getId(), reason);
+    }
+
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public void saveHumanDraft(String taskId, String workerId, String token, Wire.TextBody request) {
+        Worker worker = lockWorker(workerId, token);
+        Task task = lockTask(taskId);
+        live(task, worker, request.attemptId(), request.leaseToken(), kit.now());
+        if (!"text_review".equals(task.getJob().getKind())) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "This task has no text draft.");
+        }
+        reviews.saveDraft(task.getId(), worker.getId(), request.body());
+    }
+
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public Wire.ResultView submitHuman(String taskId, String workerId, String token, Wire.TextBody request) {
+        Worker worker = lockWorker(workerId, token);
+        Task task = lockTask(taskId);
+        LocalDateTime now = kit.now();
+        TaskAttempt attempt = live(task, worker, request.attemptId(), request.leaseToken(), now);
+        Job job = jobs.lockById(task.getJob().getId()).orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "job not found"));
+        if (!"text_review".equals(job.getKind())) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "This task is not a text correction.");
+        }
+        String body = request.body().trim();
+        if (body.isBlank()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "The corrected text is empty.");
+        }
+        TaskResult stored = new TaskResult();
+        stored.setId(kit.newId());
+        stored.setTask(task);
+        stored.setAttempt(attempt);
+        stored.setValue(0);
+        stored.setElapsedMs(0);
+        stored.setValid(true);
+        stored.setReason("Text received. Owner review is still required.");
+        stored.setPayload(body);
+        stored.setCreatedAt(now);
+        results.save(stored);
+        attempt.setStatus(TaskAttempt.COMPLETED);
+        attempt.setFinishedAt(now);
+        task.setStatus(Task.COMPLETED);
+        task.setCompletedAt(now);
+        task.setResultId(stored.getId());
+        task.setLeaseToken(null);
+        task.setLeaseExpiresAt(null);
+        touch(worker, now);
+        reviews.record(task, worker, attempt.getId(), body);
+        refresh(job);
+        kit.publish(job.getSession().getId(), "all");
+        return new Wire.ResultView(true, task.getStatus(), task.getId(), "Waiting for the owner. This is not an approval.");
     }
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
@@ -866,6 +925,20 @@ public class TaskService {
         SavedCheckpoint saved = checkpoint(task, job);
         Integer checkpointStep = saved.step();
         Long checkpointSum = saved.sum();
+        String text = null;
+        String draft = null;
+        String instructions = null;
+        if ("text_review".equals(job.getKind()) && job.getParamsJson() != null) {
+            Map<String, Object> params = readMap(job.getParamsJson());
+            Object rawItems = params == null ? null : params.get("items");
+            if (rawItems instanceof List<?> items && task.getStartUnit() >= 0 && task.getStartUnit() < items.size()) {
+                text = String.valueOf(items.get(task.getStartUnit()));
+            }
+            Object rawInstructions = params == null ? null : params.get("instructions");
+            instructions = rawInstructions == null ? "Correct the passage, then submit it." : String.valueOf(rawInstructions);
+            String savedDraft = reviews.draft(task.getId(), attempt.getWorker().getId());
+            draft = savedDraft.isBlank() ? null : savedDraft;
+        }
         if ("mandelbrot".equals(job.getKind()) && job.getParamsJson() != null) {
             Map<String, Object> params = readMap(job.getParamsJson());
             cols = integer(params, "cols");
@@ -904,7 +977,10 @@ public class TaskService {
                 x1,
                 y1,
                 checkpointStep,
-                checkpointSum
+                checkpointSum,
+                text,
+                draft,
+                instructions
         );
     }
 

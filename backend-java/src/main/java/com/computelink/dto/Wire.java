@@ -62,7 +62,9 @@ public final class Wire {
             @Size(max = 500) String summary,
             @Min(1) @Max(256) Integer minCores,
             @DecimalMin("0") @DecimalMax("512") Double minMemoryGb,
-            Boolean requiresGpu
+            Boolean requiresGpu,
+            @Size(max = 16) String workMode,
+            @Size(max = 20_000) String sourceText
     ) {
     }
 
@@ -185,7 +187,8 @@ public final class Wire {
             boolean published,
             boolean paused,
             String workloadVersion,
-            Map<String, Object> requirements
+            Map<String, Object> requirements,
+            String workMode
     ) {
     }
 
@@ -246,7 +249,10 @@ public final class Wire {
             Integer x1,
             Integer y1,
             Integer checkpointStep,
-            Long checkpointSum
+            Long checkpointSum,
+            String text,
+            String draft,
+            String instructions
     ) {
     }
 
@@ -366,8 +372,58 @@ public final class Wire {
             int contributionLimit,
             int taskCount,
             int completedTasks,
-            String status
+            String status,
+            String workMode
     ) {
+    }
+
+    public record AssessmentView(
+            String source,
+            boolean suitable,
+            String summary,
+            String taskSize,
+            String gpu,
+            String duration,
+            List<String> warnings
+    ) {
+    }
+
+    public record SubmissionView(
+            String id,
+            String taskId,
+            String jobId,
+            String jobName,
+            String kind,
+            String workMode,
+            String workerId,
+            String contributor,
+            String status,
+            String body,
+            String createdAt,
+            List<ReviewEventView> history
+    ) {
+    }
+
+    public record ReviewEventView(String action, String note, String createdAt) {
+    }
+
+    public record NoticeView(Integer id, String kind, String message, String createdAt, boolean read) {
+    }
+
+    public record AssistantView(String source, String answer, List<String> evidence) {
+    }
+
+    public record TextBody(
+            @NotBlank @Size(max = 20_000) String body,
+            @NotBlank @Size(min = 8, max = 32) String attemptId,
+            @NotBlank @Size(min = 8, max = 80) String leaseToken
+    ) {
+    }
+
+    public record NoteBody(@Size(max = 500) String note) {
+    }
+
+    public record AskBody(@NotBlank @Size(max = 500) String question) {
     }
 
     public record WorkItem(

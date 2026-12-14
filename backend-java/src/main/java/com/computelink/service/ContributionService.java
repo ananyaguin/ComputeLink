@@ -8,8 +8,11 @@ import com.computelink.domain.Task;
 import com.computelink.domain.User;
 import com.computelink.domain.Worker;
 import com.computelink.dto.Wire;
+import com.computelink.domain.Notice;
+import com.computelink.domain.ScheduleObservation;
 import com.computelink.repository.JobGrantRepository;
 import com.computelink.repository.JobRepository;
+import com.computelink.repository.ScheduleObservationRepository;
 import com.computelink.repository.SessionMemberRepository;
 import com.computelink.repository.TaskRepository;
 import com.computelink.repository.WorkerRepository;
@@ -34,6 +37,9 @@ public class ContributionService {
     private final TaskRepository tasks;
     private final WorkerRepository workerRows;
     private final SessionMemberRepository members;
+    private final ReviewService reviews;
+    private final ScheduleObservationRepository observations;
+    private final AiAdvisor advisor;
 
     public ContributionService(
             CoordinatorKit kit,
@@ -43,7 +49,10 @@ public class ContributionService {
             JobGrantRepository grants,
             TaskRepository tasks,
             WorkerRepository workerRows,
-            SessionMemberRepository members
+            SessionMemberRepository members,
+            ReviewService reviews,
+            ScheduleObservationRepository observations,
+            AiAdvisor advisor
     ) {
         this.kit = kit;
         this.accounts = accounts;
@@ -53,6 +62,9 @@ public class ContributionService {
         this.tasks = tasks;
         this.workerRows = workerRows;
         this.members = members;
+        this.reviews = reviews;
+        this.observations = observations;
+        this.advisor = advisor;
     }
 
     public List<Wire.WorkloadView> catalog() {
@@ -202,7 +214,8 @@ public class ContributionService {
                 worker == null || worker.getContributionLimit() == null ? 0 : worker.getContributionLimit(),
                 total,
                 completed,
-                job.isPaused() ? "paused" : job.getStatus()
+                job.isPaused() ? "paused" : job.getStatus(),
+                job.getWorkMode()
         );
     }
 
@@ -251,6 +264,7 @@ public class ContributionService {
                 grant.setStoppedAt(null);
                 grants.save(grant);
                 kit.log(job.getSession(), "job.started", worker.getDisplayName() + " started " + job.getName());
+                reviews.tell(job.getSession(), Notice.OWNER, null, "job.started", worker.getDisplayName() + " started " + job.getName());
             }
             case "stop" -> {
                 if (grant == null || grant.getStartedAt() == null) {
@@ -262,6 +276,66 @@ public class ContributionService {
             }
             default -> throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "unsupported contribution action");
         }
+    }
+
+    @Transactional
+    public Wire.AssessmentView assess(String sessionId, String jobId, String userToken) {
+        Worker worker = memberWorker(sessionId, userToken);
+        Job job = jobs.findById(jobId).orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "job not found"));
+        if (!job.getSession().getId().equals(sessionId) || !job.isPublished()) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "job not found");
+        }
+        String blocked = Workloads.ineligible(
+                Workloads.find(job.getKind()),
+                worker.getHardwareConcurrency(),
+                worker.getDeviceMemoryGb(),
+                worker.isGpuAvailable(),
+                readRequirements(job)
+        );
+        List<String> warnings = new ArrayList<>();
+        if (blocked != null) {
+            warnings.add(blocked);
+        }
+        if (job.isPaused()) {
+            warnings.add("The owner paused this job.");
+        }
+        boolean human = "human".equals(job.getWorkMode());
+        if (human) {
+            warnings.add("You edit this passage yourself. The browser does not compute it.");
+        }
+        warnings.add(worker.getHardwareConcurrency() == null
+                ? "Logical processors: unavailable."
+                : "Logical processors reported by the browser: " + worker.getHardwareConcurrency() + ". These are not physical cores.");
+        warnings.add(worker.getDeviceMemoryGb() == null
+                ? "Device memory: unavailable."
+                : "Device memory estimate reported by the browser: " + worker.getDeviceMemoryGb() + " GB. This is not installed RAM.");
+        boolean suitable = blocked == null && !job.isPaused();
+        return new Wire.AssessmentView(
+                "Coordinator rules. Prediction service mode is " + advisor.mode() + ". It does not start this job or approve a result.",
+                suitable,
+                suitable
+                        ? (human ? "This device can open the text task." : "This device meets the published requirements.")
+                        : "This device does not meet the published requirements.",
+                human ? "One passage at a time." : "The owner chose the task size. This check does not change it.",
+                worker.isGpuAvailable() ? "This browser reported WebGPU." : "This browser has not reported WebGPU.",
+                duration(sessionId, job.getKind()),
+                warnings
+        );
+    }
+
+    private String duration(String sessionId, String kind) {
+        List<Double> samples = new ArrayList<>();
+        for (ScheduleObservation row : observations.findBySession_IdOrderByCreatedAtAsc(sessionId)) {
+            if (kind.equals(row.getKind()) && row.isSuccess() && row.getElapsedMs() > 0) {
+                samples.add(row.getElapsedMs());
+            }
+        }
+        if (samples.size() < 3) {
+            return "Not enough measured runs to estimate a duration.";
+        }
+        samples.sort(Double::compare);
+        double median = samples.get(samples.size() / 2);
+        return "Median measured time for this workload in this session: " + Math.round(median) + " ms, from " + samples.size() + " runs.";
     }
 
     private Worker memberWorker(String sessionId, String userToken) {
