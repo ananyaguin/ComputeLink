@@ -70,7 +70,7 @@ export type ImageTile = {
 };
 
 export type Assembled =
-  | { kind: "hash_chain"; chunks: { start: number; end: number; value: number }[] }
+  | { kind: "hash_chain" | "sum_squares"; chunks: { start: number; end: number; value: number }[] }
   | { kind: "mandelbrot"; width: number; height: number; max_iter: number; zoom?: number; cols?: number; rows?: number };
 
 export type Job = {
@@ -118,6 +118,8 @@ export type Task = {
   completed_at: string | null;
   result_id: string | null;
   attempts: Attempt[];
+  checkpoint_step: number | null;
+  checkpoint_sum: number | null;
 };
 
 export type EventLog = {

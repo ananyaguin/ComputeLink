@@ -184,7 +184,9 @@ public final class Wire {
             String startedAt,
             String completedAt,
             String resultId,
-            List<AttemptView> attempts
+            List<AttemptView> attempts,
+            Integer checkpointStep,
+            Long checkpointSum
     ) {
     }
 

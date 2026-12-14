@@ -89,11 +89,13 @@ export function Tasks({ data, now }: PanelProps) {
         </button>
       </div>
       <div className="overflow-hidden rounded-2xl border border-line bg-card/80 p-4">
-        <Table headers={["Task", "Work", "Status", "Worker", "Attempt", "Time"]}>
+        <Table headers={["Task", "Work", "Status", "Worker", "Attempt", "Result", "Checkpoint"]}>
           {visible.map((task) => {
             const job = jobs.get(task.job_id);
             const accepted = [...task.attempts].reverse().find((attempt) => attempt.elapsed_ms != null && attempt.result_valid);
-            const worker = task.assigned_worker_id ? names.get(task.assigned_worker_id) ?? shortId(task.assigned_worker_id) : "—";
+            const worker = task.assigned_worker_id
+              ? `${names.get(task.assigned_worker_id) ?? "Worker"} ${shortId(task.assigned_worker_id)}`
+              : "—";
             const work =
               job?.kind === "mandelbrot" ? `Tile ${task.start_unit}` : `${task.start_unit.toLocaleString()}–${task.end_unit.toLocaleString()}`;
             return (
@@ -108,7 +110,10 @@ export function Tasks({ data, now }: PanelProps) {
                   {task.attempt_number}
                   <span className="ml-2 text-xs text-muted">{leaseLeft(task.lease_expires_at, now)}</span>
                 </Cell>
-                <Cell>{formatMs(accepted?.elapsed_ms)}</Cell>
+                <Cell>
+                  {accepted?.result_valid ? `${accepted.result_value ?? "—"} · ${formatMs(accepted.elapsed_ms)}` : accepted?.result_valid === false ? "Rejected" : "—"}
+                </Cell>
+                <Cell>{task.checkpoint_step == null ? "—" : `step ${task.checkpoint_step}`}</Cell>
               </Row>
             );
           })}

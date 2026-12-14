@@ -104,12 +104,12 @@ export function Scheduler({ data }: PanelProps) {
             <dd className="mt-1">{data.config.scheduler ?? "eager"}</dd>
           </div>
           <div>
-            <dt className="text-xs text-muted">Model</dt>
-            <dd className="mt-1 text-violet">Rule-based fallback</dd>
+            <dt className="text-xs text-muted">Who assigns</dt>
+            <dd className="mt-1">Java</dd>
           </div>
           <div>
-            <dt className="text-xs text-muted">Trained model</dt>
-            <dd className="mt-1">Not trained</dd>
+            <dt className="text-xs text-muted">Duration model</dt>
+            <dd className="mt-1">{durationModel(advice, aiState)}</dd>
           </div>
         </dl>
         <p className="mt-3 text-sm leading-6 text-muted">
@@ -228,6 +228,16 @@ export function Scheduler({ data }: PanelProps) {
       )}
     </div>
   );
+}
+
+function durationModel(advice: Advice | null, aiState: "loading" | "ready" | "down"): string {
+  if (aiState === "down" || advice == null) return "No model output. Java is assigning.";
+  const models = advice.models;
+  if (!models.duration_trained) return "Not trained";
+  const source = models.data_source === "synthetic" ? "synthetic rows, not production observations" : "measured rows";
+  const name = models.duration_model ? ` · ${models.duration_model}` : "";
+  const mae = models.duration_holdout_mae_ms != null ? ` · holdout MAE ${models.duration_holdout_mae_ms} ms` : "";
+  return `Trained on ${source}${name}${mae}`;
 }
 
 function workerPayload(worker: Worker, tasks: Task[], events: { kind: string; message: string }[]) {

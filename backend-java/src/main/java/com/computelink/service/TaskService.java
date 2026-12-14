@@ -759,6 +759,7 @@ public class TaskService {
                     result == null ? null : result.getReason()
             ));
         }
+        SavedCheckpoint saved = checkpoint(task, task.getJob());
         return new Wire.TaskView(
                 task.getId(),
                 task.getJob().getId(),
@@ -772,8 +773,34 @@ public class TaskService {
                 kit.iso(task.getStartedAt()),
                 kit.iso(task.getCompletedAt()),
                 task.getResultId(),
-                attemptViews
+                attemptViews,
+                saved.step(),
+                saved.sum()
         );
+    }
+
+    private SavedCheckpoint checkpoint(Task task, Job job) {
+        if (!"sum_squares".equals(job.getKind()) && !"hash_chain".equals(job.getKind())) {
+            return SavedCheckpoint.NONE;
+        }
+        TaskCheckpoint saved = checkpoints.findFirstByTask_IdOrderByCreatedAtDesc(task.getId()).orElse(null);
+        if (saved == null || !saved.getWorkload().equals(job.getKind())) {
+            return SavedCheckpoint.NONE;
+        }
+        try {
+            long expected = expectedCheckpoint(job, task, saved.getStep());
+            String hash = kit.sha256(task.getStartUnit() + ":" + saved.getStep() + ":" + expected);
+            if (saved.getSumValue() == expected && hash.equals(saved.getStateHash())) {
+                return new SavedCheckpoint(saved.getStep(), saved.getSumValue());
+            }
+        } catch (IllegalArgumentException | ResponseStatusException ignored) {
+            return SavedCheckpoint.NONE;
+        }
+        return SavedCheckpoint.NONE;
+    }
+
+    private record SavedCheckpoint(Integer step, Long sum) {
+        private static final SavedCheckpoint NONE = new SavedCheckpoint(null, null);
     }
 
     private Wire.ClaimedTask payload(Task task, TaskAttempt attempt, Job job) {
@@ -788,25 +815,9 @@ public class TaskService {
         Integer y0 = null;
         Integer x1 = null;
         Integer y1 = null;
-        Integer checkpointStep = null;
-        Long checkpointSum = null;
-        boolean portable = "sum_squares".equals(job.getKind()) || "hash_chain".equals(job.getKind());
-        if (portable) {
-            TaskCheckpoint saved = checkpoints.findFirstByTask_IdOrderByCreatedAtDesc(task.getId()).orElse(null);
-            if (saved != null && saved.getWorkload().equals(job.getKind())) {
-                try {
-                    long expected = expectedCheckpoint(job, task, saved.getStep());
-                    String hash = kit.sha256(task.getStartUnit() + ":" + saved.getStep() + ":" + expected);
-                    if (saved.getSumValue() == expected && hash.equals(saved.getStateHash())) {
-                        checkpointStep = saved.getStep();
-                        checkpointSum = saved.getSumValue();
-                    }
-                } catch (IllegalArgumentException | ResponseStatusException ignored) {
-                    checkpointStep = null;
-                    checkpointSum = null;
-                }
-            }
-        }
+        SavedCheckpoint saved = checkpoint(task, job);
+        Integer checkpointStep = saved.step();
+        Long checkpointSum = saved.sum();
         if ("mandelbrot".equals(job.getKind()) && job.getParamsJson() != null) {
             Map<String, Object> params = readMap(job.getParamsJson());
             cols = integer(params, "cols");

@@ -12,6 +12,19 @@ type Quality = "draft" | "standard" | "fine";
 
 const qualityIters: Record<Quality, number> = { draft: 40, standard: 80, fine: 160 };
 
+function kindLabel(kind: string): string {
+  switch (kind) {
+    case "mandelbrot":
+      return "Mandelbrot";
+    case "hash_chain":
+      return "Hash chain";
+    case "sum_squares":
+      return "Sum of squares";
+    default:
+      return kind;
+  }
+}
+
 export function Jobs({ data, now, masterToken, reload, reportError }: PanelProps) {
   const [open, setOpen] = useState(false);
   const [kind, setKind] = useState<Kind>("mandelbrot");
@@ -189,7 +202,7 @@ export function Jobs({ data, now, masterToken, reload, reportError }: PanelProps
       ) : null}
 
       {data.jobs.length === 0 ? (
-        <Empty title="No jobs yet." body="Start a Mandelbrot render or a hash-chain range. Connected workers that are not paused will claim the tasks." />
+        <Empty title="No jobs yet." body="Start a Mandelbrot render, a hash chain, or a sum of squares. Connected workers that are not paused will claim the tasks." />
       ) : (
         data.jobs.map((job) => {
           const pct = job.task_count === 0 ? 0 : Math.round((job.completed_tasks / job.task_count) * 100);
@@ -206,8 +219,13 @@ export function Jobs({ data, now, masterToken, reload, reportError }: PanelProps
           return (
             <Card key={job.id} title={job.name} action={<Pill value={job.status} />}>
               <p className="text-sm text-muted">
-                {job.kind === "mandelbrot" ? "Mandelbrot" : "Hash chain"} · {shortId(job.id)} · {job.completed_tasks}/{job.task_count} tasks · created {ago(job.created_at, now)}
+                {kindLabel(job.kind)} · {shortId(job.id)} · {job.completed_tasks}/{job.task_count} tasks · created {ago(job.created_at, now)}
               </p>
+              {job.kind === "hash_chain" || job.kind === "sum_squares" ? (
+                <p className="mt-1 text-xs text-muted">
+                  {job.total_units.toLocaleString()} steps · {job.chunk_size.toLocaleString()} per task · seed {job.seed}
+                </p>
+              ) : null}
               {job.params ? (
                 <p className="mt-1 text-xs text-muted">
                   {job.params.width}×{job.params.height} · {job.params.max_iter} iterations · zoom {job.params.zoom ?? 1} · {job.params.quality} · {job.params.cols * job.params.rows} tiles
@@ -243,7 +261,7 @@ export function Jobs({ data, now, masterToken, reload, reportError }: PanelProps
                   ) : null}
                 </div>
               ) : null}
-              {job.assembled?.kind === "hash_chain" ? (
+              {job.assembled?.kind === "hash_chain" || job.assembled?.kind === "sum_squares" ? (
                 <details className="mt-3">
                   <summary className="cursor-pointer text-sm">Verified output ({job.assembled.chunks.length} chunks)</summary>
                   <pre className="mt-2 max-h-48 overflow-auto rounded-lg bg-ink p-3 font-mono text-xs">
