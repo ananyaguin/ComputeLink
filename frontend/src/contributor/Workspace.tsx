@@ -2,7 +2,8 @@ import { useEffect, useMemo, useState } from "react";
 import { api } from "../api";
 import { CLOSED_PAGE, headlineLabel, type Headline } from "../contributor";
 import { DeviceAssessmentPanel } from "./DeviceAssessment";
-import { formatMs, shortId } from "../format";
+import { LiveWorkspace, taskTitle, type ResultPreview } from "./LiveWorkspace";
+import { shortId } from "../format";
 import type { DeviceInfo } from "../device";
 import { pendingResultCount, type RecoverySnapshot, type SyncStats } from "../offline";
 import { sessionLabel } from "../status";
@@ -16,7 +17,7 @@ import type {
   Submission,
   WorkItem,
 } from "../types";
-import { BrandMark, Button, Field, inputClass } from "../ui";
+import { BrandMark, Button, inputClass } from "../ui";
 
 type Tab =
   | "overview"
@@ -66,6 +67,9 @@ export function ContributorWorkspace(props: {
   history: WorkItem[];
   recovery: RecoverySnapshot | null;
   syncStats: SyncStats | null;
+  resultPreview: ResultPreview | null;
+  startedAt: number | null;
+  lastCheckpointAt: string | null;
   onOffer: (action: "accept" | "start" | "stop", jobId: string) => void | Promise<void>;
   onHumanSubmit: (task: ClaimedTask, text: string, notes: string) => Promise<void>;
   onLogout: () => void;
@@ -76,6 +80,7 @@ export function ContributorWorkspace(props: {
   onResumeRecovery: () => void;
   onSynchronize: () => void;
   onDiscardLocal: () => void;
+  onRetry: () => void;
 }) {
   const [tab, setTab] = useState<Tab>("overview");
   const [summary, setSummary] = useState<ContributorSummary | null>(null);
@@ -86,9 +91,8 @@ export function ContributorWorkspace(props: {
   const [eligibleOnly, setEligibleOnly] = useState(false);
   const [selectedOffer, setSelectedOffer] = useState<Offer | null>(null);
   const [assessOpen, setAssessOpen] = useState(false);
-  const [draft, setDraft] = useState("");
-  const [notesText, setNotesText] = useState("");
   const [busy, setBusy] = useState(false);
+  const [offerError, setOfferError] = useState("");
   const [pendingOffline, setPendingOffline] = useState(0);
 
   useEffect(() => {
@@ -108,7 +112,9 @@ export function ContributorWorkspace(props: {
   }, [props.completed, props.online, props.current?.task_id]);
 
   useEffect(() => {
-    if (props.current) setTab("workspace");
+    if (props.current) {
+      setTab((prev) => (prev === "available" || prev === "overview" || prev === "active" || prev === "workspace" ? "workspace" : prev));
+    }
   }, [props.current?.task_id]);
 
   useEffect(() => {
@@ -139,16 +145,6 @@ export function ContributorWorkspace(props: {
     };
   }, [props.sessionId, props.userToken, props.creds.workerId, props.creds.workerToken, props.completed, props.current?.task_id]);
 
-  useEffect(() => {
-    if (props.current?.kind === "record_review" || props.current?.work_mode === "human") {
-      setTab("workspace");
-      setDraft(props.current.input_text ?? "");
-      void api.loadDraft(props.current.task_id, props.creds.workerId, props.creds.workerToken).then((row) => {
-        if (row.text) setDraft(row.text);
-      }).catch(() => undefined);
-    }
-  }, [props.current?.task_id, props.current?.kind, props.current?.work_mode, props.creds.workerId, props.creds.workerToken, props.current?.input_text]);
-
   const filtered = useMemo(() => {
     return props.offers.filter((offer) => {
       if (modeFilter !== "all" && offer.work_mode !== modeFilter) return false;
@@ -161,27 +157,11 @@ export function ContributorWorkspace(props: {
 
   const activeOffers = props.offers.filter((offer) => offer.contributing);
   const percent = Math.max(0, Math.min(100, Math.round(props.fraction * 100)));
-
-  async function saveDraft() {
-    if (!props.current) return;
-    setBusy(true);
-    try {
-      await api.saveDraft(props.current.task_id, props.creds.workerId, props.creds.workerToken, draft);
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function submitHuman() {
-    if (!props.current) return;
-    setBusy(true);
-    try {
-      await props.onHumanSubmit(props.current, draft, notesText);
-      setNotesText("");
-    } finally {
-      setBusy(false);
-    }
-  }
+  const deviceOffer =
+    selectedOffer ??
+    props.offers.find((row) => row.job_id === props.current?.job_id) ??
+    props.offers.find((row) => row.contributing) ??
+    null;
 
   return (
     <div data-testid="contributor-dashboard" className="min-h-screen w-full overflow-x-hidden md:grid" style={{ gridTemplateColumns: "220px minmax(0,1fr)" }}>
@@ -291,7 +271,10 @@ export function ContributorWorkspace(props: {
               <Metric label="Available jobs" value={String(summary?.available_jobs ?? filtered.length)} />
               <Metric label="Active contributions" value={String(summary?.active_contributions ?? activeOffers.length)} />
               <Metric label="Completed tasks" value={String(summary?.completed_tasks ?? props.completed)} />
-              <Metric label="Verified contributions" value={String(summary?.approved_submissions ?? props.completed)} />
+              <Metric
+                label="Verified contributions"
+                value={summary == null ? "—" : String(summary.approved_submissions)}
+              />
               <Metric label="Pending reviews" value={String(summary?.pending_reviews ?? 0)} />
               <Metric label="Approved" value={String(summary?.approved_submissions ?? 0)} />
               <Metric label="Rejected" value={String(summary?.rejected_submissions ?? 0)} />
@@ -452,177 +435,38 @@ export function ContributorWorkspace(props: {
         ) : null}
 
         {tab === "workspace" ? (
-          <div className="space-y-4">
-            <section className="rounded-2xl border border-line bg-card/90 p-4 space-y-3" data-testid="offline-sync-panel">
-              <h2 className="text-sm font-semibold">Offline progress &amp; synchronization</h2>
-              <dl className="grid gap-2 text-sm sm:grid-cols-2">
-                <div>
-                  <dt className="text-xs text-muted">Current job</dt>
-                  <dd>{props.current?.kind ?? props.recovery?.jobName ?? "None"}</dd>
-                </div>
-                <div>
-                  <dt className="text-xs text-muted">Current task</dt>
-                  <dd className="break-all">{props.current?.task_id ?? props.recovery?.task?.task_id ?? "None"}</dd>
-                </div>
-                <div>
-                  <dt className="text-xs text-muted">Last saved checkpoint</dt>
-                  <dd>
-                    {props.current?.checkpoint_step != null
-                      ? `Unit ${props.current.checkpoint_step}`
-                      : props.recovery?.lastCheckpointAt
-                        ? new Date(props.recovery.lastCheckpointAt).toLocaleString()
-                        : "None"}
-                  </dd>
-                </div>
-                <div>
-                  <dt className="text-xs text-muted">Locally completed chunks</dt>
-                  <dd>{props.recovery?.localChunks ?? props.syncStats?.pending ?? 0}</dd>
-                </div>
-                <div>
-                  <dt className="text-xs text-muted">Pending result uploads</dt>
-                  <dd>{props.syncStats?.pending ?? pendingOffline}</dd>
-                </div>
-                <div>
-                  <dt className="text-xs text-muted">Successfully synchronized</dt>
-                  <dd>{props.syncStats?.synced ?? 0}</dd>
-                </div>
-                <div>
-                  <dt className="text-xs text-muted">Failed synchronization</dt>
-                  <dd>{props.syncStats?.failed ?? 0}</dd>
-                </div>
-                <div>
-                  <dt className="text-xs text-muted">Last synchronization</dt>
-                  <dd>
-                    {props.syncStats?.lastSyncAt
-                      ? new Date(props.syncStats.lastSyncAt).toLocaleString()
-                      : "Never"}
-                  </dd>
-                </div>
-                <div>
-                  <dt className="text-xs text-muted">Recovery available</dt>
-                  <dd>{props.recovery?.available ? "Yes" : "No"}</dd>
-                </div>
-              </dl>
-              <p className="text-xs text-muted">
-                Local progress is not server-confirmed until Java accepts the upload. Closing the browser stops computing; only IndexedDB-persisted checkpoints and queued results survive.
-              </p>
-              <div className="flex flex-wrap gap-2">
-                <Button tone="ghost" onClick={props.onSynchronize}>
-                  Synchronize
-                </Button>
-                {props.recovery?.available ? (
-                  <>
-                    <Button onClick={props.onResumeRecovery}>Resume</Button>
-                    <Button tone="warn" onClick={props.onDiscardLocal}>
-                      Discard
-                    </Button>
-                  </>
-                ) : null}
-              </div>
-            </section>
-            {!props.current ? (
-              <section className="rounded-2xl border border-line bg-card/90 p-4 space-y-3">
-                <h2 className="text-sm font-semibold">Active Workplace</h2>
-                {props.participation === "paused" ? (
-                  <p className="text-sm text-muted">Computing is paused. No new tasks will be claimed until you resume.</p>
-                ) : activeOffers.length === 0 ? (
-                  <>
-                    <p className="text-sm text-muted">You have not accepted a job yet. Browse available work, confirm your device capabilities, then Accept &amp; Start Work.</p>
-                    <Button onClick={() => setTab("available")}>Browse available jobs</Button>
-                  </>
-                ) : !props.online ? (
-                  <p className="text-sm text-warn">You are offline. Tasks cannot be claimed until the coordinator connection returns.</p>
-                ) : (
-                  <>
-                    <p className="text-sm text-muted">
-                      Contribution is authorized for {activeOffers.length} job{activeOffers.length === 1 ? "" : "s"}. Waiting for the coordinator to assign an eligible task…
-                    </p>
-                    <p className="text-xs text-muted">Connection · {props.connection} · Heartbeat {props.heartbeatAt || "pending"}</p>
-                    <div className="h-2 overflow-hidden rounded-full bg-ink">
-                      <div className="h-full w-1/3 animate-pulse rounded-full bg-accent/70" />
-                    </div>
-                  </>
-                )}
-              </section>
-            ) : props.current.kind === "record_review" || props.current.work_mode === "human" ? (
-              <section className="rounded-2xl border border-line bg-card/90 p-4 space-y-3">
-                <h2 className="text-sm font-semibold">Human-assisted workspace</h2>
-                <p className="text-sm text-muted">Task {props.current.task_id}</p>
-                <div>
-                  <p className="text-xs text-muted">Assigned input</p>
-                  <pre className="mt-1 max-h-40 overflow-auto rounded-xl border border-line bg-ink/40 p-3 text-sm whitespace-pre-wrap">
-                    {props.current.input_text || "(empty)"}
-                  </pre>
-                </div>
-                <Field label="Edited output">
-                  <textarea className={inputClass} rows={8} value={draft} onChange={(event) => setDraft(event.target.value)} />
-                </Field>
-                <Field label="Notes for the owner">
-                  <input className={inputClass} value={notesText} onChange={(event) => setNotesText(event.target.value)} />
-                </Field>
-                <div className="flex flex-wrap gap-2">
-                  <Button tone="ghost" disabled={busy} onClick={() => void saveDraft()}>
-                    Save draft
-                  </Button>
-                  <Button disabled={busy || !draft.trim()} onClick={() => void submitHuman()}>
-                    Submit work
-                  </Button>
-                </div>
-              </section>
-            ) : (
-              <div className="space-y-4" data-testid="live-workspace">
-                <section className="rounded-2xl border border-line bg-card/90 p-4">
-                  <h2 className="text-sm font-semibold">Live Workspace · Active Task</h2>
-                  <dl className="mt-3 grid gap-2 text-sm sm:grid-cols-2">
-                    <div><dt className="text-xs text-muted">Job</dt><dd className="break-all">{props.current.job_id}</dd></div>
-                    <div><dt className="text-xs text-muted">Workload</dt><dd>{props.current.kind}</dd></div>
-                    <div><dt className="text-xs text-muted">Task</dt><dd className="break-all">{props.current.task_id}</dd></div>
-                    <div><dt className="text-xs text-muted">Assigned units</dt><dd>{taskTitle(props.current)}</dd></div>
-                    <div><dt className="text-xs text-muted">Execution status</dt><dd>{headlineLabel(props.status)}</dd></div>
-                    <div><dt className="text-xs text-muted">Lease</dt><dd className="break-all">{props.current.lease_expires_at || "—"}</dd></div>
-                  </dl>
-                </section>
-                <section className="rounded-2xl border border-line bg-card/90 p-4">
-                  <h2 className="text-sm font-semibold">Live progress</h2>
-                  <p className="mt-2 text-sm text-muted">
-                    Assigned span {props.current.start.toLocaleString()}–{props.current.end.toLocaleString()} · completed fraction {percent}% from the running adapter
-                    {props.current.checkpoint_step != null
-                      ? ` · checkpoint at ${props.current.checkpoint_step.toLocaleString()}`
-                      : ""}
-                  </p>
-                  <div className="mt-3 h-2 overflow-hidden rounded-full bg-ink" role="progressbar" aria-valuenow={percent} aria-valuemin={0} aria-valuemax={100}>
-                    <div className="h-full rounded-full bg-accent" style={{ width: `${percent}%` }} />
-                  </div>
-                </section>
-                <section className="rounded-2xl border border-line bg-card/90 p-4">
-                  <h2 className="text-sm font-semibold">Workload execution</h2>
-                  <WorkloadView task={props.current} fraction={props.fraction} />
-                </section>
-                <section className="rounded-2xl border border-line bg-ink/80 p-4 font-mono text-xs">
-                  <h2 className="mb-2 font-sans text-sm font-semibold text-text">Activity</h2>
-                  <ul className="max-h-56 space-y-1 overflow-auto text-muted" data-testid="activity-terminal">
-                    {props.activity.length === 0 ? <li>Waiting for worker events…</li> : null}
-                    {props.activity.map((line, index) => (
-                      <li key={`${line}-${index}`} className={lineTone(line)}>
-                        {line}
-                      </li>
-                    ))}
-                  </ul>
-                </section>
-                {percent >= 100 ? (
-                  <section className="rounded-2xl border border-ok/40 bg-card/90 p-4 space-y-2">
-                    <h2 className="text-sm font-semibold">Submission</h2>
-                    <p className="text-sm">
-                      Your work is ready to submit. The owner will verify your result before it becomes part of the official project.
-                    </p>
-                    <p className="text-xs text-muted">
-                      Automatic workloads upload the Java-validated result and place it in the owner review queue. Local progress is not official until the owner accepts it.
-                    </p>
-                  </section>
-                ) : null}
-              </div>
-            )}
-          </div>
+          <LiveWorkspace
+            status={props.status}
+            connection={props.connection}
+            online={props.online}
+            current={props.current}
+            fraction={props.fraction}
+            activity={props.activity}
+            offers={props.offers}
+            device={props.device}
+            benchmarkMs={props.benchmarkMs}
+            creds={props.creds}
+            heartbeatAt={props.heartbeatAt}
+            participation={props.participation}
+            recovery={props.recovery}
+            syncStats={props.syncStats}
+            pendingOffline={pendingOffline}
+            error={props.error}
+            resultPreview={props.resultPreview}
+            startedAt={props.startedAt}
+            lastCheckpointAt={props.lastCheckpointAt}
+            onBrowseJobs={() => setTab("available")}
+            onPause={props.onPause}
+            onResume={props.onResume}
+            onSynchronize={props.onSynchronize}
+            onResumeRecovery={props.onResumeRecovery}
+            onDiscardLocal={props.onDiscardLocal}
+            onRetry={props.onRetry}
+            onHumanSubmit={props.onHumanSubmit}
+            onHumanDraft={async (task, text) => {
+              await api.saveDraft(task.task_id, props.creds.workerId, props.creds.workerToken, text);
+            }}
+          />
         ) : null}
 
         {tab === "completed" ? (
@@ -663,7 +507,7 @@ export function ContributorWorkspace(props: {
               benchmarkMs={props.benchmarkMs}
               connection={props.connection}
               online={props.online}
-              offer={props.offers.find((row) => row.contributing) ?? props.offers[0] ?? null}
+              offer={deviceOffer}
             />
             <details className="mt-4">
               <summary className="cursor-pointer text-sm font-medium text-muted">Connection &amp; sync details</summary>
@@ -806,6 +650,7 @@ export function ContributorWorkspace(props: {
                     disabled={!selectedOffer.eligible || busy}
                     onClick={() => {
                       setBusy(true);
+                      setOfferError("");
                       const jobId = selectedOffer.job_id;
                       const needsAccept = !selectedOffer.accepted;
                       void (async () => {
@@ -815,6 +660,8 @@ export function ContributorWorkspace(props: {
                           setSelectedOffer(null);
                           setAssessOpen(false);
                           setTab("workspace");
+                        } catch (caught) {
+                          setOfferError(caught instanceof Error ? caught.message : "Could not start contributing.");
                         } finally {
                           setBusy(false);
                         }
@@ -828,6 +675,7 @@ export function ContributorWorkspace(props: {
                     onClick={() => {
                       setSelectedOffer(null);
                       setAssessOpen(false);
+                      setOfferError("");
                     }}
                   >
                     Decline
@@ -836,12 +684,17 @@ export function ContributorWorkspace(props: {
               ) : (
                 <>
                   <Button onClick={() => setAssessOpen(true)}>Continue to device check</Button>
-                  <Button tone="ghost" onClick={() => { setSelectedOffer(null); setAssessOpen(false); }}>
+                  <Button tone="ghost" onClick={() => { setSelectedOffer(null); setAssessOpen(false); setOfferError(""); }}>
                     Close
                   </Button>
                 </>
               )}
             </div>
+            {offerError ? (
+              <p role="alert" className="mt-3 text-sm text-bad">
+                {offerError}
+              </p>
+            ) : null}
           </div>
         </div>
       ) : null}
@@ -868,87 +721,22 @@ function Diag({ label, value, source }: { label: string; value: string; source: 
   );
 }
 
-function taskTitle(task: ClaimedTask): string {
-  if (task.kind === "mandelbrot") return `Mandelbrot tile ${task.x0 ?? 0}, ${task.y0 ?? 0}`;
-  if (task.kind === "sum_squares") return `Sum of squares ${task.start.toLocaleString()}–${task.end.toLocaleString()}`;
-  if (task.kind === "monte_carlo_pi") return `Monte Carlo samples ${task.start.toLocaleString()}–${task.end.toLocaleString()}`;
-  if (task.kind === "hash_chain") return `Hash chain ${task.start.toLocaleString()}–${task.end.toLocaleString()}`;
-  if (task.kind === "record_review") return `Record review · ${(task.input_text ?? "").slice(0, 80)}`;
-  return task.kind;
-}
-
-function checkpointNote(task: ClaimedTask): string {
-  if (task.kind === "mandelbrot") return "This tile restarts if the connection drops.";
-  if (task.checkpoint_step == null) return "No checkpoint on this task yet.";
-  return `Checkpoint saved at step ${task.checkpoint_step.toLocaleString()}.`;
-}
-
-function lineTone(line: string): string {
-  if (/rejected|failed|error|could not/i.test(line)) return "text-bad";
-  if (/successful|accepted|finished|validated|checkpoint/i.test(line)) return "text-ok";
-  if (/offline|waiting|warning|disconnected/i.test(line)) return "text-warn";
-  return "text-muted";
-}
-
-function WorkloadView({ task, fraction }: { task: ClaimedTask; fraction: number }) {
-  const percent = Math.round(Math.min(1, Math.max(0, fraction)) * 1000) / 10;
-  if (task.kind === "sum_squares" || task.kind === "hash_chain" || task.kind === "monte_carlo_pi") {
-    return (
-      <dl className="mt-2 grid gap-2 text-sm sm:grid-cols-2">
-        <div><dt className="text-xs text-muted">Current range</dt><dd>{task.start.toLocaleString()}–{task.end.toLocaleString()}</dd></div>
-        <div><dt className="text-xs text-muted">Completed units (adapter)</dt><dd>{percent}%</dd></div>
-        <div><dt className="text-xs text-muted">Checkpoint</dt><dd>{checkpointNote(task)}</dd></div>
-        <div><dt className="text-xs text-muted">Checksum / sum</dt><dd>{task.checkpoint_sum ?? "pending"}</dd></div>
-      </dl>
-    );
-  }
-  if (task.kind === "render_3d" || task.kind === "mandelbrot") {
-    return (
-      <dl className="mt-2 grid gap-2 text-sm sm:grid-cols-2">
-        <div><dt className="text-xs text-muted">Current tile</dt><dd>{task.tile ?? task.start}</dd></div>
-        <div><dt className="text-xs text-muted">Region</dt><dd>{task.x0},{task.y0} → {task.x1},{task.y1}</dd></div>
-        <div><dt className="text-xs text-muted">Render progress</dt><dd>{percent}%</dd></div>
-        <div><dt className="text-xs text-muted">Preview</dt><dd className="text-muted">Pixel preview appears after the tile result is accepted by Java.</dd></div>
-      </dl>
-    );
-  }
-  if (task.kind === "image_processing") {
-    return (
-      <dl className="mt-2 grid gap-2 text-sm sm:grid-cols-2">
-        <div><dt className="text-xs text-muted">Operation</dt><dd>{task.operation ?? "—"}</dd></div>
-        <div><dt className="text-xs text-muted">Tile region</dt><dd>{task.x0},{task.y0} → {task.x1},{task.y1}</dd></div>
-        <div><dt className="text-xs text-muted">Overlap</dt><dd>{task.overlap ?? 0}</dd></div>
-        <div><dt className="text-xs text-muted">Progress</dt><dd>{percent}%</dd></div>
-      </dl>
-    );
-  }
-  if (task.kind === "video_processing") {
-    return (
-      <dl className="mt-2 grid gap-2 text-sm sm:grid-cols-2">
-        <div><dt className="text-xs text-muted">Frame / segment</dt><dd>{task.start.toLocaleString()}–{task.end.toLocaleString()}</dd></div>
-        <div><dt className="text-xs text-muted">Operation</dt><dd>{task.operation ?? "—"}</dd></div>
-        <div><dt className="text-xs text-muted">Progress</dt><dd>{percent}%</dd></div>
-        <div><dt className="text-xs text-muted">FPS hint</dt><dd>{task.fps ?? "—"}</dd></div>
-      </dl>
-    );
-  }
-  return <p className="mt-2 text-sm text-muted">{taskTitle(task)}</p>;
-}
-
 function statusTone(status: Headline): string {
   switch (status) {
     case "online":
     case "waiting":
-      return "bg-accent/15 text-accent";
     case "executing":
       return "bg-accent/15 text-accent";
     case "connecting":
+    case "reconnecting":
     case "syncing":
     case "offline_work":
     case "paused":
       return "bg-warn/15 text-warn";
     case "disconnected":
+    case "offline":
     case "sync_failed":
+    case "session_expired":
       return "bg-bad/15 text-bad";
     case "left":
       return "bg-white/10 text-muted";

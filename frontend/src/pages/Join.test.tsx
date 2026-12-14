@@ -156,7 +156,7 @@ describe("Join invitation", () => {
   it("keeps register and join in separate forms and hides the long explanation", async () => {
     await openInvitation();
     expect(screen.queryByText("long consent paragraph")).toBeNull();
-    expect(screen.getByText(/Joining does not start computation/)).toBeTruthy();
+    expect(screen.getByText(/Joining alone does not claim tasks/)).toBeTruthy();
     expect(screen.getByText(/The owner has not published a job/)).toBeTruthy();
     const forms = document.querySelectorAll("form");
     expect(forms).toHaveLength(2);
@@ -496,7 +496,7 @@ describe("Returning contributor", () => {
     activeMembership();
     const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
     render(<Join sessionId="" token="invite-token" />);
-    expect((await screen.findByTestId("contributor-status")).textContent).toBe("Temporarily disconnected");
+    expect((await screen.findByTestId("contributor-status")).textContent).toBe("Offline");
     expect(screen.queryByRole("button", { name: "Join" })).toBeNull();
     expect(api.claim).not.toHaveBeenCalled();
     online.mockRestore();

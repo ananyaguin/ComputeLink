@@ -57,6 +57,8 @@ import {
 } from "../storage";
 import type { ClaimedTask, JoinInfo, JoinResult, Membership, Offer, SessionStatus, WorkItem, WorkerStatus } from "../types";
 import { ContributorWorkspace } from "../contributor/Workspace";
+import type { ResultPreview } from "../contributor/LiveWorkspace";
+import { backendOrigin } from "../origin";
 import { AccountForm } from "./AccountForm";
 import { BrandMark, Button, Field, inputClass } from "../ui";
 
@@ -97,6 +99,10 @@ export function Join({ sessionId: routeSessionId, token }: { sessionId: string; 
   const [history, setHistory] = useState<WorkItem[]>([]);
   const [recovery, setRecovery] = useState<RecoverySnapshot | null>(null);
   const [syncStats, setSyncStats] = useState<SyncStats | null>(null);
+  const [resultPreview, setResultPreview] = useState<ResultPreview | null>(null);
+  const [startedAt, setStartedAt] = useState<number | null>(null);
+  const [lastCheckpointAt, setLastCheckpointAt] = useState<string | null>(null);
+  const [inviteRetry, setInviteRetry] = useState(0);
   const contributingRef = useRef(false);
   const tabIdRef = useRef(`tab-${Math.random().toString(36).slice(2, 10)}`);
   const holdRecoveryRef = useRef(false);
@@ -141,6 +147,8 @@ export function Join({ sessionId: routeSessionId, token }: { sessionId: string; 
       return;
     }
     let alive = true;
+    setLoadingInfo(true);
+    setInfoError("");
     const pending = routeSessionId ? api.joinInfo(routeSessionId, token) : api.invitation(token);
     pending
       .then((next) => {
@@ -151,7 +159,8 @@ export function Join({ sessionId: routeSessionId, token }: { sessionId: string; 
       })
       .catch((caught: unknown) => {
         if (!alive) return;
-        setInfoError(caught instanceof Error ? caught.message : "Could not open this invitation.");
+        const message = caught instanceof Error ? caught.message : "Could not open this invitation.";
+        setInfoError(message);
       })
       .finally(() => {
         if (alive) setLoadingInfo(false);
@@ -159,7 +168,7 @@ export function Join({ sessionId: routeSessionId, token }: { sessionId: string; 
     return () => {
       alive = false;
     };
-  }, [routeSessionId, token]);
+  }, [routeSessionId, token, inviteRetry]);
 
   useEffect(() => {
     if (!token) return;
@@ -400,6 +409,9 @@ export function Join({ sessionId: routeSessionId, token }: { sessionId: string; 
       });
       if (alive) {
         setCurrent(task);
+        setStartedAt(Date.now());
+        setResultPreview(null);
+        setLastCheckpointAt(task.checkpoint_step != null ? new Date().toISOString() : null);
         setFraction(task.checkpoint_step ? Math.min(1, (task.checkpoint_step - task.start) / Math.max(1, task.end - task.start)) : 0);
         setRecovery(null);
       }
@@ -444,6 +456,10 @@ export function Join({ sessionId: routeSessionId, token }: { sessionId: string; 
           task.checkpoint_sum = sum;
           push(`Saving checkpoint at unit ${step.toLocaleString()}.`);
           void saveCheckpoint(active.workerId, next).then(() => recordLocalChunk(active.workerId));
+          if (alive) {
+            setCurrent(next);
+            setLastCheckpointAt(new Date().toISOString());
+          }
           if (!onlineRef.current) {
             if (alive) setHeartbeatFailed(true);
             return;
@@ -509,6 +525,16 @@ export function Join({ sessionId: routeSessionId, token }: { sessionId: string; 
               pixels: result.pixels,
             });
             await refreshSyncUi();
+            if (alive) {
+              setResultPreview({
+                taskId: task.task_id,
+                value: result.value,
+                elapsedMs: result.elapsed_ms,
+                pixels: result.pixels,
+                ackStatus: "queued_offline",
+              });
+              setFraction(1);
+            }
             push("Saved a finished result on this device. It will be sent when the connection returns.");
             finished = true;
             return;
@@ -521,6 +547,15 @@ export function Join({ sessionId: routeSessionId, token }: { sessionId: string; 
         }
         finished = true;
         if (!alive) return;
+        setResultPreview({
+          taskId: task.task_id,
+          value: result.value,
+          elapsedMs: result.elapsed_ms,
+          pixels: result.pixels,
+          ackStatus: ack.valid ? "accepted" : "rejected",
+          ackReason: ack.reason,
+        });
+        setFraction(1);
         const engine = "engine" in result && result.engine === "webgpu" ? " WebGPU matched the CPU sum." : "";
         push(
           ack.valid
@@ -540,7 +575,13 @@ export function Join({ sessionId: routeSessionId, token }: { sessionId: string; 
           await clearCheckpoint(active.workerId);
           await clearActiveWork(active.workerId);
           releaseWorkLock(active.workerId, tabIdRef.current);
-          if (alive) setCurrent(null);
+          // Keep current briefly so Live Workspace can show the acknowledgement, then clear.
+          window.setTimeout(() => {
+            if (alive) {
+              setCurrent(null);
+              setStartedAt(null);
+            }
+          }, 2500);
         }
       }
     };
@@ -734,17 +775,22 @@ export function Join({ sessionId: routeSessionId, token }: { sessionId: string; 
         state.cancels.forEach((cancel) => cancel());
         state.cancels = [];
         await api.pause(active.workerId, active.workerToken);
+        // Keep IndexedDB checkpoints so Resume can continue math workloads.
         clearTask(active.workerId);
-        await clearCheckpoint(active.workerId);
-        await clearActiveWork(active.workerId);
         releaseWorkLock(active.workerId, tabIdRef.current);
+        const snapshot = await getRecoverySnapshot(active.workerId);
         if (!alive) return;
         setParticipation("paused");
         setWorkerStatus("paused");
         setCurrent(null);
-        setRecovery(null);
-        holdRecoveryRef.current = false;
-        push("Paused computing.");
+        setStartedAt(null);
+        setRecovery(snapshot.available ? snapshot : null);
+        holdRecoveryRef.current = snapshot.available;
+        push(
+          snapshot.available
+            ? "Paused computing. Checkpoint kept on this device — use Resume to continue."
+            : "Paused computing. No resumable checkpoint for the last task (tile workloads restart).",
+        );
       },
       resume: async () => {
         await api.resume(active.workerId, active.workerToken);
@@ -818,7 +864,7 @@ export function Join({ sessionId: routeSessionId, token }: { sessionId: string; 
   }, [account?.token, creds?.workerId, creds?.workerToken]);
 
   async function changeOffer(action: "accept" | "start" | "stop", jobId: string) {
-    if (!account) return;
+    if (!account) throw new Error("Sign in before accepting work.");
     setError("");
     try {
       const next =
@@ -832,8 +878,13 @@ export function Join({ sessionId: routeSessionId, token }: { sessionId: string; 
         contributingRef.current = updated.some((row) => row.contributing && row.eligible);
         return updated;
       });
+      if (action === "start") {
+        setActivity((rows) => [`Started contributing to job ${shortId(jobId)}. Waiting for a task lease…`, ...rows].slice(0, 12));
+      }
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Could not update this job.");
+      const message = caught instanceof Error ? caught.message : "Could not update this job.";
+      setError(message);
+      throw caught instanceof Error ? caught : new Error(message);
     }
   }
 
@@ -924,10 +975,20 @@ export function Join({ sessionId: routeSessionId, token }: { sessionId: string; 
         history={history}
         recovery={recovery}
         syncStats={syncStats}
+        resultPreview={resultPreview}
+        startedAt={startedAt}
+        lastCheckpointAt={lastCheckpointAt}
         onOffer={(action, jobId) => changeOffer(action, jobId)}
         onHumanSubmit={async (task, text, notes) => {
           const started = Date.now();
           const ack = await api.humanResult(task, creds.workerId, creds.workerToken, text, Date.now() - started, notes);
+          setResultPreview({
+            taskId: task.task_id,
+            value: 0,
+            elapsedMs: Date.now() - started,
+            ackStatus: ack.valid ? "accepted" : "rejected",
+            ackReason: ack.reason,
+          });
           setActivity((rows) => [
             ack.valid
               ? `Submitted human work for ${shortId(task.task_id)}. Awaiting owner review.`
@@ -972,17 +1033,35 @@ export function Join({ sessionId: routeSessionId, token }: { sessionId: string; 
             void ctrl.current?.discardRecovery();
           }
         }}
+        onRetry={() => {
+          setError("");
+          setHeartbeatFailed(false);
+          void ctrl.current?.synchronizeNow();
+        }}
       />
     );
   }
 
   return (
     <Shell>
-      {loadingInfo || (info && gate === "loading") ? <p className="mt-6 text-sm">Checking the invitation…</p> : null}
+      {loadingInfo || (info && gate === "loading") ? <p className="mt-6 text-sm">Connecting to the coordinator…</p> : null}
       {infoError ? (
-        <p role="alert" className="mt-6 text-sm text-bad">
-          {infoError}
-        </p>
+        <div role="alert" className="mt-6 space-y-3 rounded-2xl border border-bad/40 bg-bad/10 p-4 text-sm text-bad">
+          <p className="font-medium">Could not open this invitation</p>
+          <p>{infoError}</p>
+          <p className="text-xs text-muted">
+            Coordinator expected at {backendOrigin()}. On phones, open the owner’s shared LAN or public HTTPS invitation — not a localhost URL from another machine. TLS must terminate at a reverse proxy; this app does not issue certificates.
+          </p>
+          <Button
+            tone="ghost"
+            onClick={() => {
+              setInfo(null);
+              setInviteRetry((value) => value + 1);
+            }}
+          >
+            Retry
+          </Button>
+        </div>
       ) : null}
       {gate === "removed" ? (
         <p role="alert" className="mt-6 text-sm text-bad">
@@ -997,7 +1076,7 @@ export function Join({ sessionId: routeSessionId, token }: { sessionId: string; 
             <p className="mt-1 text-sm text-muted">Session is {info.status}.</p>
           </div>
           <p className="text-sm leading-6 text-muted">
-            Join this session to see the jobs and choose one. Joining does not start computation.
+            Step 1: join this session. Step 2: after joining, open Available Work → Accept &amp; Start Work. Joining alone does not claim tasks.
           </p>
           <OfferList offers={offers} mode="read" onOffer={() => undefined} />
           <DeviceHints />
@@ -1086,28 +1165,22 @@ function OfferList({
             {offer.project_name} · {offer.category_label} · {offer.work_mode ?? "automatic"}
           </p>
           <h3 className="mt-1 text-lg font-semibold break-words">{offer.job_name}</h3>
-          <p className="mt-2 text-sm leading-6">{offer.explanation}</p>
-          <dl className="mt-3 grid gap-2 text-sm leading-6">
-            <div><dt className="text-muted">Why this runs</dt><dd>{offer.purpose}</dd></div>
-            <div><dt className="text-muted">What this browser calculates</dt><dd>{offer.calculates}</dd></div>
-            <div><dt className="text-muted">What arrives on this device</dt><dd>{offer.input_note}</dd></div>
-            <div><dt className="text-muted">What it sends back</dt><dd>{offer.output_note}</dd></div>
-            <div><dt className="text-muted">Privacy</dt><dd>{offer.privacy}</dd></div>
-            <div>
-              <dt className="text-muted">Resources requested</dt>
-              <dd>
-                {offer.min_cores} logical processors reported by the browser
-                {offer.min_memory_gb == null ? "" : `, about ${offer.min_memory_gb} GB device memory`}
-                {offer.gpu ? ", GPU" : ", CPU"}. {offer.requirements_note}
-              </dd>
-            </div>
-            <div><dt className="text-muted">This device</dt><dd>{offer.eligibility}</dd></div>
-            <div><dt className="text-muted">Checkpoints</dt><dd>{offer.checkpoint_note}</dd></div>
-            <div>
-              <dt className="text-muted">Your task limit</dt>
-              <dd>{offer.contribution_limit > 0 ? `${offer.contribution_limit} at a time` : "The session default"}</dd>
-            </div>
-          </dl>
+          <p className="mt-2 text-sm text-muted line-clamp-3">{offer.explanation}</p>
+          <p className="mt-2 text-xs text-muted">
+            {offer.eligibility} · {offer.min_cores} cores
+            {offer.min_memory_gb == null ? "" : ` · ~${offer.min_memory_gb} GB hint`} · {offer.gpu ? "GPU" : "CPU"}
+          </p>
+          <details className="mt-2">
+            <summary className="cursor-pointer text-xs text-accent">View details</summary>
+            <dl className="mt-2 grid gap-2 text-xs leading-5 text-muted">
+              <div><dt className="text-muted">Purpose</dt><dd className="text-text">{offer.purpose}</dd></div>
+              <div><dt className="text-muted">Calculates</dt><dd className="text-text">{offer.calculates}</dd></div>
+              <div><dt className="text-muted">Input</dt><dd className="text-text">{offer.input_note}</dd></div>
+              <div><dt className="text-muted">Output</dt><dd className="text-text">{offer.output_note}</dd></div>
+              <div><dt className="text-muted">Privacy</dt><dd className="text-text">{offer.privacy}</dd></div>
+              <div><dt className="text-muted">Checkpoints</dt><dd className="text-text">{offer.checkpoint_note}</dd></div>
+            </dl>
+          </details>
           {mode === "act" ? (
             <div className="mt-3 flex flex-wrap gap-2">
               {!offer.accepted ? (
@@ -1123,7 +1196,7 @@ function OfferList({
               )}
             </div>
           ) : (
-            <p className="mt-3 text-sm text-muted">Join this session, then accept the job and press Start contributing.</p>
+            <p className="mt-3 text-xs text-muted">After Join → Available Work → device check → Accept &amp; Start Work.</p>
           )}
         </section>
       ))}

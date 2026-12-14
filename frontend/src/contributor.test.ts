@@ -85,7 +85,7 @@ describe("contributor restoration", () => {
       socket: "open",
       heartbeatReady: true,
       heartbeatFailed: false,
-    })).toBe("disconnected");
+    })).toBe("offline");
     expect(connectionState({
       online: false,
       syncing: false,
@@ -95,6 +95,14 @@ describe("contributor restoration", () => {
       heartbeatReady: true,
       heartbeatFailed: false,
     })).toBe("offline_work");
+    expect(connectionState({
+      online: true,
+      syncing: false,
+      workerStatus: "online",
+      socket: "unauthorized",
+      heartbeatReady: false,
+      heartbeatFailed: false,
+    })).toBe("session_expired");
     expect(connectionState({
       online: true,
       syncing: true,

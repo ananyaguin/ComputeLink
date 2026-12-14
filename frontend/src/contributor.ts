@@ -3,7 +3,16 @@ import type { SocketState } from "./socket";
 
 export type MembershipState = "none" | "active" | "left" | "removed";
 export type RestoreAction = "dashboard" | "reconnect" | "join" | "removed";
-export type ConnectionState = "online" | "connecting" | "disconnected" | "syncing" | "offline_work" | "sync_failed";
+export type ConnectionState =
+  | "online"
+  | "connecting"
+  | "reconnecting"
+  | "disconnected"
+  | "offline"
+  | "syncing"
+  | "offline_work"
+  | "sync_failed"
+  | "session_expired";
 export type WorkState = "waiting" | "executing" | "paused" | "left";
 export type Headline =
   | "connecting"
@@ -11,9 +20,12 @@ export type Headline =
   | "waiting"
   | "executing"
   | "disconnected"
+  | "reconnecting"
+  | "offline"
   | "syncing"
   | "offline_work"
   | "sync_failed"
+  | "session_expired"
   | "paused"
   | "left";
 
@@ -50,18 +62,26 @@ export function connectionState(input: {
   socket: SocketState;
   heartbeatReady: boolean;
   heartbeatFailed: boolean;
+  sessionExpired?: boolean;
 }): ConnectionState {
-  const down = !input.online || input.heartbeatFailed || input.workerStatus === "offline";
+  if (input.sessionExpired || input.socket === "unauthorized") return "session_expired";
+  if (!input.online) {
+    if (input.hasTask) return "offline_work";
+    return "offline";
+  }
+  const down = input.heartbeatFailed || input.workerStatus === "offline";
   if (input.syncFailed && !input.syncing && !down) return "sync_failed";
   switch (input.socket) {
-    case "unauthorized":
-      return "disconnected";
     case "connecting":
+      if (down && input.hasTask) return "offline_work";
+      if (down) return "reconnecting";
+      if (input.syncing) return "syncing";
+      return input.heartbeatReady ? "reconnecting" : "connecting";
     case "closed":
       if (down && input.hasTask) return "offline_work";
       if (down) return "disconnected";
       if (input.syncing) return "syncing";
-      return "connecting";
+      return "reconnecting";
     case "open":
       if (down && input.hasTask) return "offline_work";
       if (down) return "disconnected";
@@ -98,14 +118,20 @@ export function headline(work: WorkState, connection: ConnectionState): Headline
     case "paused":
       return "paused";
     case "executing":
+      if (connection === "session_expired") return "session_expired";
       if (connection === "offline_work") return "offline_work";
+      if (connection === "offline") return "offline";
       if (connection === "disconnected") return "disconnected";
+      if (connection === "reconnecting") return "reconnecting";
       if (connection === "syncing") return "syncing";
       if (connection === "sync_failed") return "sync_failed";
       return "executing";
     case "waiting":
+      if (connection === "session_expired") return "session_expired";
       if (connection === "offline_work") return "offline_work";
+      if (connection === "offline") return "offline";
       if (connection === "disconnected") return "disconnected";
+      if (connection === "reconnecting") return "reconnecting";
       if (connection === "syncing") return "syncing";
       if (connection === "sync_failed") return "sync_failed";
       if (connection === "connecting") return "connecting";
@@ -128,13 +154,19 @@ export function headlineLabel(value: Headline): string {
     case "executing":
       return "Executing task";
     case "disconnected":
-      return "Temporarily disconnected";
+      return "Offline";
+    case "reconnecting":
+      return "Reconnecting";
+    case "offline":
+      return "Offline";
     case "offline_work":
       return "Working offline";
     case "syncing":
       return "Synchronizing";
     case "sync_failed":
       return "Failed synchronization";
+    case "session_expired":
+      return "Session expired";
     case "paused":
       return "Paused";
     case "left":
@@ -152,14 +184,20 @@ export function connectionLabel(value: ConnectionState): string {
       return "Connected";
     case "connecting":
       return "Connecting";
+    case "reconnecting":
+      return "Reconnecting";
     case "disconnected":
-      return "Temporarily disconnected";
+      return "Offline";
+    case "offline":
+      return "Offline";
     case "offline_work":
       return "Working offline";
     case "syncing":
       return "Synchronizing";
     case "sync_failed":
       return "Failed synchronization";
+    case "session_expired":
+      return "Session expired";
     default: {
       const unexpected: never = value;
       return unexpected;

@@ -1,5 +1,30 @@
-/** Backend calls use this origin. The page origin is only the worker UI. */
+/** Absolute public backend origin when the UI is not on the same host:port as Java. */
+function configuredBackendOrigin(): string | null {
+  const raw = import.meta.env.VITE_PUBLIC_BACKEND_URL;
+  if (typeof raw !== "string" || raw.trim().length === 0) return null;
+  try {
+    const parsed = new URL(raw.trim());
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return null;
+    return parsed.origin;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Backend REST/WebSocket origin.
+ * Priority: VITE_PUBLIC_BACKEND_URL → same-origin (empty port / reverse proxy) when
+ * VITE_BACKEND_SAME_ORIGIN=1 → page host + VITE_BACKEND_PORT (default 8080).
+ */
 export function backendOrigin(): string {
+  const absolute = configuredBackendOrigin();
+  if (absolute) return absolute;
+
+  const sameOrigin = import.meta.env.VITE_BACKEND_SAME_ORIGIN === "1" || import.meta.env.VITE_BACKEND_SAME_ORIGIN === "true";
+  if (sameOrigin) {
+    return window.location.origin;
+  }
+
   const configured = import.meta.env.VITE_BACKEND_PORT;
   const port = typeof configured === "string" && configured.length > 0 ? configured : "8080";
   const host = window.location.hostname;
@@ -9,9 +34,23 @@ export function backendOrigin(): string {
 }
 
 export function aiOrigin(): string {
+  const configuredAi = import.meta.env.VITE_PUBLIC_AI_URL;
+  if (typeof configuredAi === "string" && configuredAi.trim().length > 0) {
+    try {
+      return new URL(configuredAi.trim()).origin;
+    } catch {
+      /* fall through */
+    }
+  }
   const configured = import.meta.env.VITE_AI_PORT;
   const port = typeof configured === "string" && configured.length > 0 ? configured : "8001";
   const http = backendOrigin();
+  if (!/:\d+$/.test(http.replace(/^https?:\/\//, "").split("/")[0] ?? "")) {
+    // Same-origin backend — AI still needs an explicit port unless VITE_PUBLIC_AI_URL is set.
+    const host = window.location.hostname === "localhost" || window.location.hostname === "127.0.0.1" ? "127.0.0.1" : window.location.hostname;
+    const proto = window.location.protocol === "https:" ? "https:" : "http:";
+    return `${proto}//${host}:${port}`;
+  }
   return http.replace(/:\d+$/, `:${port}`);
 }
 
@@ -44,11 +83,23 @@ export function linkHost(host: string): string {
   return privateAddress ? `${host}.nip.io` : host;
 }
 
-/** Join links use a reachable host and the port this page is actually served on. */
+/**
+ * Join links for sharing.
+ * When VITE_PUBLIC_FRONTEND_URL is set, rewrite to that public origin (never localhost in prod).
+ * Otherwise keep LAN-friendly rewriting for local development.
+ */
 export function shareJoinUrl(serverUrl: string, lanIp: string): string {
   if (!serverUrl) return serverUrl;
   try {
     const parsed = new URL(serverUrl);
+    const publicFrontend = import.meta.env.VITE_PUBLIC_FRONTEND_URL;
+    if (typeof publicFrontend === "string" && publicFrontend.trim().length > 0) {
+      const pub = new URL(publicFrontend.trim());
+      parsed.protocol = pub.protocol;
+      parsed.hostname = pub.hostname;
+      parsed.port = pub.port;
+      return parsed.toString();
+    }
     parsed.protocol = window.location.protocol === "https:" ? "https:" : "http:";
     parsed.hostname = linkHost(shareHost(window.location.hostname, lanIp));
     parsed.port = window.location.port;
@@ -56,4 +107,9 @@ export function shareJoinUrl(serverUrl: string, lanIp: string): string {
   } catch {
     return serverUrl;
   }
+}
+
+/** Human-readable coordinator reachability hint for error UI. */
+export function coordinatorHint(): string {
+  return backendOrigin();
 }

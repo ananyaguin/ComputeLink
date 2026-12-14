@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { linkHost, shareHost, shareJoinUrl } from "./origin";
+import { backendOrigin, linkHost, shareHost, shareJoinUrl } from "./origin";
 
 describe("shareHost", () => {
   it("keeps the page host when that host is already on the LAN", () => {
@@ -37,5 +37,11 @@ describe("shareJoinUrl", () => {
     expect(parsed.search).toBe("");
     expect(parsed.port).toBe(window.location.port);
     expect(link).not.toContain("token=");
+  });
+});
+
+describe("backendOrigin", () => {
+  it("targets the page host backend port by default", () => {
+    expect(backendOrigin()).toMatch(/:8080$/);
   });
 });

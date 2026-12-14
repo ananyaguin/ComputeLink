@@ -19,4 +19,20 @@ Health: `GET http://127.0.0.1:8080/api/health` and `GET http://127.0.0.1:8001/v1
 
 The Java image reads `DB_HOST`. Confirm `backend-java` maps that variable before relying on Compose. If it still reads a URL from `.env` only, keep using the local process.
 
-HTTPS, a public WebSocket proxy, and a shared rate-limit store are not configured. Do not call this production-ready.
+HTTPS, a public WebSocket proxy, and a shared rate-limit store are not configured by default. Do not call an unproxied compose stack production-ready.
+
+## Public / phone access (required for HTTPS invitations)
+
+Browsers on phones reject `http://` links when the OS or chat app forces HTTPS, and they cannot open `localhost` URLs generated on a laptop. Configure:
+
+| Variable | Where | Purpose |
+| --- | --- | --- |
+| `COMPUTELINK_PUBLIC_FRONTEND_URL` | Java / compose | Invitation links use this origin (e.g. `https://compute.example.com`) instead of `http://LAN:5173`. |
+| `COMPUTELINK_CORS_ORIGINS` | Java | Extra allowed origins, comma-separated (e.g. `https://compute.example.com`). HTTPS LAN/`*.nip.io` patterns are already included. |
+| `SWARM_LAN_IP` | Java | LAN IP embedded when no public frontend URL is set. Never leave this as `127.0.0.1` for phone testing. |
+| `VITE_PUBLIC_FRONTEND_URL` | Frontend build | Owner share/QR rewrite to the public UI origin. |
+| `VITE_PUBLIC_BACKEND_URL` | Frontend build | Absolute Java origin when UI and API are on different hosts. |
+| `VITE_BACKEND_SAME_ORIGIN` | Frontend build | Set `1` when nginx (or another proxy) serves `/api` and `/ws` on the same origin as the SPA (compose frontend image default). |
+| `VITE_PUBLIC_AI_URL` | Frontend build | Absolute prediction-service origin when not reachable via page host + AI port. |
+
+Put TLS on a reverse proxy in front of the published ports. The Spring Boot process does not terminate HTTPS. After TLS is live, regenerate invitation links so they are `https://` public URLs — never `localhost`.

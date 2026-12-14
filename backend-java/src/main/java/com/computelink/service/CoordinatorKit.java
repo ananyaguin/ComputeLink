@@ -215,11 +215,27 @@ public class CoordinatorKit {
     }
 
     public String joinUrl(String token, String lanIp) {
+        String publicBase = System.getenv("COMPUTELINK_PUBLIC_FRONTEND_URL");
+        if (publicBase != null && !publicBase.isBlank()) {
+            String base = publicBase.trim().replaceAll("/+$", "");
+            return base + "/join/" + token;
+        }
         String host = lanIp.contains(":") && !lanIp.startsWith("[") ? "[" + lanIp + "]" : lanIp;
         return "http://" + host + ":" + frontendPort() + "/join/" + token;
     }
 
     public String lanIp() {
+        String publicFrontend = System.getenv("COMPUTELINK_PUBLIC_FRONTEND_URL");
+        if (publicFrontend != null && !publicFrontend.isBlank()) {
+            try {
+                java.net.URI uri = java.net.URI.create(publicFrontend.trim());
+                if (uri.getHost() != null && !uri.getHost().isBlank()) {
+                    return uri.getHost();
+                }
+            } catch (IllegalArgumentException ignored) {
+                // Fall through to LAN detection.
+            }
+        }
         String forced = System.getenv("SWARM_LAN_IP");
         if (forced != null && !forced.isBlank()) {
             return forced.trim();
