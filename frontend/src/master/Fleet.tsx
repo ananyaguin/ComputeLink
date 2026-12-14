@@ -23,12 +23,19 @@ export function Fleet({ data, now }: PanelProps) {
   return (
     <div className="grid gap-3 lg:grid-cols-2">
       {data.workers.map((worker) => {
-        const assigned = data.tasks.filter(
+        const activeTasks = data.tasks.filter(
           (task) => task.assigned_worker_id === worker.id && (task.status === "ASSIGNED" || task.status === "RUNNING"),
-        ).length;
+        );
+        const assigned = activeTasks.length;
         const completed = data.tasks.filter((task) =>
           task.attempts.some((attempt) => attempt.worker_id === worker.id && attempt.result_valid),
         ).length;
+        const failed = data.tasks.filter((task) =>
+          task.attempts.some((attempt) => attempt.worker_id === worker.id && attempt.result_valid === false),
+        ).length;
+        const activeJob = activeTasks[0]
+          ? data.jobs.find((job) => job.id === activeTasks[0].job_id)
+          : null;
         const open = openId === worker.id;
         return (
           <Card key={worker.id}>
@@ -50,8 +57,11 @@ export function Fleet({ data, now }: PanelProps) {
               <Fact label="Last task speed" value={formatMs(worker.last_task_ms)} />
               <Fact label="Last heartbeat" value={ago(worker.last_seen_at, now)} />
               <Fact label="Connection" value={worker.socket_connected ? "socket open" : "socket closed"} />
+              <Fact label="Active workload" value={activeJob ? `${activeJob.name} (${activeJob.kind})` : "None"} />
+              <Fact label="Assigned task" value={activeTasks[0] ? shortId(activeTasks[0].id) : "None"} />
               <Fact label="Current tasks" value={String(assigned)} />
               <Fact label="Completed tasks" value={String(completed)} />
+              <Fact label="Failed tasks" value={String(failed)} />
             </dl>
             <p className="mt-3 text-xs text-muted">
               Core and memory figures are browser capability hints, not utilization or free RAM. WebGPU availability is not proof of GPU execution.

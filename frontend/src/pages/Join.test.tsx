@@ -216,7 +216,7 @@ describe("Join invitation", () => {
     expect((screen.getByRole("button", { name: "Join" }) as HTMLButtonElement).disabled).toBe(true);
     fireEvent.click(screen.getByRole("checkbox", { name: /I agree/ }));
     fireEvent.click(screen.getByRole("button", { name: "Join" }));
-    expect(await screen.findByText("Waiting for work.")).toBeTruthy();
+    expect(await screen.findByRole("button", { name: "Start Contribution" })).toBeTruthy();
     expect(api.join).toHaveBeenCalledWith(
       "abc123def456abc123def456abc123de",
       expect.objectContaining({ token: "invite-token", consent: true, contribution_limit: 1 }),
@@ -277,7 +277,7 @@ describe("Returning contributor", () => {
     activeMembership();
     render(<Join sessionId="" token="invite-token" />);
     expect(await screen.findByTestId("contributor-dashboard")).toBeTruthy();
-    expect(screen.getByText("Waiting for work.")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Start Contribution" })).toBeTruthy();
     expect(screen.getByText("Verified contributions")).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Join" })).toBeNull();
     expect(api.join).not.toHaveBeenCalled();
@@ -456,11 +456,9 @@ describe("Returning contributor", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Available Work" }));
     expect(await screen.findByText("Range scan")).toBeTruthy();
     expect(screen.queryByText("No computational work is available in this session yet. The owner has not published a job for contributors.")).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Accept work" }));
+    fireEvent.click(screen.getByRole("button", { name: "Select job" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Accept & Start Work" }));
     await vi.waitFor(() => expect(api.acceptJob).toHaveBeenCalled());
-    expect(api.claim).not.toHaveBeenCalled();
-    fireEvent.click(await screen.findByRole("button", { name: "Start contributing" }));
-    fireEvent.click(await screen.findByRole("button", { name: "Confirm start contributing" }));
     await vi.waitFor(() => expect(api.startJob).toHaveBeenCalled());
     await vi.waitFor(() => expect(api.claim).toHaveBeenCalled(), { timeout: 4000 });
   });

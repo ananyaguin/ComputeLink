@@ -1,0 +1,20 @@
+CREATE TABLE job_assets (
+    id CHAR(32) NOT NULL,
+    job_id CHAR(32) NULL,
+    session_id CHAR(32) NOT NULL,
+    kind VARCHAR(32) NOT NULL,
+    content_type VARCHAR(120) NOT NULL,
+    byte_size BIGINT NOT NULL,
+    storage_path VARCHAR(500) NOT NULL,
+    checksum CHAR(64) NOT NULL,
+    original_name VARCHAR(200) NOT NULL,
+    width INT NULL,
+    height INT NULL,
+    duration_ms BIGINT NULL,
+    created_at DATETIME(3) NOT NULL,
+    PRIMARY KEY (id),
+    CONSTRAINT fk_job_assets_session FOREIGN KEY (session_id) REFERENCES sessions (id),
+    CONSTRAINT fk_job_assets_job FOREIGN KEY (job_id) REFERENCES jobs (id),
+    INDEX idx_job_assets_session (session_id),
+    INDEX idx_job_assets_job (job_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

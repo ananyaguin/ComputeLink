@@ -25,6 +25,10 @@ spring:
     properties:
       hibernate.boot.allow_jdbc_metadata_access: false
     database-platform: org.hibernate.dialect.MySQLDialect
+  servlet:
+    multipart:
+      max-file-size: 42MB
+      max-request-size: 44MB
 
 computelink:
   sweep-enabled: true
@@ -33,6 +37,7 @@ computelink:
   ai-url: ${COMPUTELINK_AI_URL:http://127.0.0.1:8001}
   ai-token: ${COMPUTELINK_AI_TOKEN:}
   account-rate-limit: ${COMPUTELINK_ACCOUNT_RATE_LIMIT:30}
+  asset-dir: ${COMPUTELINK_ASSET_DIR:./data/assets}
 
 management:
   endpoints:

@@ -130,3 +130,98 @@ export function FractalCanvas({
     </div>
   );
 }
+
+/** Assemble luminance tiles (3D render / image processing) into a grayscale preview. */
+export function LuminanceCanvas({
+  width,
+  height,
+  tiles,
+  label = "result.png",
+}: {
+  width: number;
+  height: number;
+  tiles: ImageTile[];
+  label?: string;
+}) {
+  const ref = useRef<HTMLCanvasElement>(null);
+  const legend = useMemo(() => {
+    const map = new Map<string, [number, number, number]>();
+    for (const tile of tiles) {
+      tintFor(tile.worker_id, map);
+    }
+    return [...map.entries()];
+  }, [tiles]);
+
+  useEffect(() => {
+    const canvas = ref.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+    canvas.width = width;
+    canvas.height = height;
+    const image = ctx.createImageData(width, height);
+    const colors = new Map<string, [number, number, number]>();
+    for (const tile of tiles) {
+      const tint = tintFor(tile.worker_id, colors);
+      const raw = Uint8Array.from(atob(tile.pixels), (char) => char.charCodeAt(0));
+      let cursor = 0;
+      for (let py = tile.y0; py < tile.y1; py += 1) {
+        for (let px = tile.x0; px < tile.x1; px += 1) {
+          const n = raw[cursor++] ?? 0;
+          const offset = (py * width + px) * 4;
+          if (tint) {
+            image.data[offset] = Math.round(n * 0.55 + tint[0] * 0.45);
+            image.data[offset + 1] = Math.round(n * 0.55 + tint[1] * 0.45);
+            image.data[offset + 2] = Math.round(n * 0.55 + tint[2] * 0.45);
+          } else {
+            image.data[offset] = n;
+            image.data[offset + 1] = n;
+            image.data[offset + 2] = n;
+          }
+          image.data[offset + 3] = 255;
+        }
+      }
+    }
+    ctx.putImageData(image, 0, 0);
+  }, [width, height, tiles]);
+
+  function download() {
+    const canvas = ref.current;
+    if (!canvas) return;
+    canvas.toBlob((blob) => {
+      if (!blob) return;
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = label;
+      link.click();
+      URL.revokeObjectURL(url);
+    }, "image/png");
+  }
+
+  return (
+    <div>
+      <canvas
+        ref={ref}
+        className="h-auto w-full max-w-md rounded-xl border border-line bg-ink"
+        style={{ imageRendering: "pixelated" }}
+      />
+      {legend.length > 0 ? (
+        <div className="mt-2 flex flex-wrap gap-3 text-xs text-muted">
+          {legend.map(([id, color]) => (
+            <span key={id} className="inline-flex items-center gap-1.5">
+              <span
+                className="inline-block h-2.5 w-2.5 rounded-sm"
+                style={{ background: `rgb(${color[0]}, ${color[1]}, ${color[2]})` }}
+              />
+              Worker {id.slice(0, 8)}
+            </span>
+          ))}
+        </div>
+      ) : null}
+      <Button tone="ghost" className="mt-3" onClick={download} disabled={tiles.length === 0}>
+        Download final PNG
+      </Button>
+    </div>
+  );
+}

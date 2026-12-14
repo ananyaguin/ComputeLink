@@ -1,8 +1,11 @@
 package com.computelink.service;
 
+import com.computelink.compute.ImageOps;
+import com.computelink.compute.RenderMath;
 import com.computelink.compute.TileMath;
 import com.computelink.domain.EventLog;
 import com.computelink.domain.Job;
+import com.computelink.domain.JobAsset;
 import com.computelink.domain.BenchmarkTrial;
 import com.computelink.domain.ScheduleDecision;
 import com.computelink.domain.ScheduleObservation;
@@ -14,6 +17,7 @@ import com.computelink.domain.TaskAttempt;
 import com.computelink.domain.TaskResult;
 import com.computelink.domain.Worker;
 import com.computelink.domain.WorkerTelemetry;
+import java.awt.image.BufferedImage;
 import com.computelink.dto.Wire;
 import com.computelink.repository.BenchmarkTrialRepository;
 import com.computelink.repository.EventLogRepository;
@@ -67,6 +71,7 @@ public class TaskService {
     private final BenchmarkTrialRepository trials;
     private final ObjectMapper json;
     private final ReviewService reviews;
+    private final AssetService assets;
 
     public TaskService(
             CoordinatorKit kit,
@@ -83,7 +88,8 @@ public class TaskService {
             BenchmarkTrialRepository trials,
             ObjectMapper json,
             AiAdvisor advisor,
-            ReviewService reviews
+            ReviewService reviews,
+            AssetService assets
     ) {
         this.kit = kit;
         this.advisor = advisor;
@@ -100,6 +106,7 @@ public class TaskService {
         this.eventLogs = eventLogs;
         this.json = json;
         this.reviews = reviews;
+        this.assets = assets;
     }
 
     public long completedAttempts(String workerId) {
@@ -438,6 +445,74 @@ public class TaskService {
                     reason = "checksum does not match the tile pixels";
                 } else if (!TileMath.spotOk(raw, task.getStartUnit(), cols, rows, width, height, maxIter, zoom)) {
                     reason = "sampled pixels do not match the Mandelbrot tile";
+                } else {
+                    valid = true;
+                    reason = "";
+                    payloadText = Base64.getEncoder().encodeToString(raw);
+                }
+            }
+        } else if ("render_3d".equals(job.getKind())) {
+            Map<String, Object> params = readMap(job.getParamsJson());
+            byte[] raw = decode(request.pixels());
+            int cols = integer(params, "cols");
+            int rows = integer(params, "rows");
+            int width = integer(params, "width");
+            int height = integer(params, "height");
+            int samples = integer(params, "samples", 1);
+            String scene = text(params, "scene", "default");
+            int[] rect = TileMath.tileRect(task.getStartUnit(), cols, rows, width, height);
+            valid = false;
+            reason = "render tile pixels are missing or the wrong size";
+            if (raw != null && raw.length == (rect[2] - rect[0]) * (rect[3] - rect[1])) {
+                if (TileMath.fold(raw) != request.value()) {
+                    reason = "checksum does not match the render tile pixels";
+                } else if (!RenderMath.spotOk(raw, task.getStartUnit(), cols, rows, width, height, samples, scene)) {
+                    reason = "sampled pixels do not match the 3D render tile";
+                } else {
+                    valid = true;
+                    reason = "";
+                    payloadText = Base64.getEncoder().encodeToString(raw);
+                }
+            }
+        } else if ("image_processing".equals(job.getKind())) {
+            Map<String, Object> params = readMap(job.getParamsJson());
+            byte[] raw = decode(request.pixels());
+            int cols = integer(params, "cols");
+            int rows = integer(params, "rows");
+            int width = integer(params, "width");
+            int height = integer(params, "height");
+            int overlap = integer(params, "overlap", 0);
+            String operation = text(params, "operation", "grayscale");
+            int[] rect = TileMath.tileRect(task.getStartUnit(), cols, rows, width, height);
+            valid = false;
+            reason = "image tile pixels are missing or the wrong size";
+            if (raw != null && raw.length == (rect[2] - rect[0]) * (rect[3] - rect[1])) {
+                if (TileMath.fold(raw) != request.value()) {
+                    reason = "checksum does not match the image tile pixels";
+                } else {
+                    JobAsset asset = assets.requireForJob(job, JobAsset.INPUT_IMAGE);
+                    BufferedImage source = assets.loadImage(asset);
+                    if (!ImageOps.spotOk(source, raw, rect[0], rect[1], rect[2], rect[3], overlap, operation)) {
+                        reason = "sampled pixels do not match the processed image tile";
+                    } else {
+                        valid = true;
+                        reason = "";
+                        payloadText = Base64.getEncoder().encodeToString(raw);
+                    }
+                }
+            }
+        } else if ("video_processing".equals(job.getKind())) {
+            // Server cannot re-decode arbitrary browser codecs without ffmpeg.
+            // Validate ownership, frame range, payload size, and self-consistent fold.
+            byte[] raw = decode(request.pixels());
+            int frames = Math.max(0, task.getEndUnit() - task.getStartUnit());
+            valid = false;
+            reason = "video segment payload is missing or invalid";
+            if (raw != null && raw.length >= frames && frames > 0 && request.value() != null) {
+                if (TileMath.fold(raw) != request.value()) {
+                    reason = "checksum does not match the submitted video segment pixels";
+                } else if (raw.length > 900_000) {
+                    reason = "video segment payload is too large";
                 } else {
                     valid = true;
                     reason = "";
@@ -979,7 +1054,9 @@ public class TaskService {
         boolean allCompleted = rows.stream().allMatch(task -> Task.COMPLETED.equals(task.getStatus()));
         String previous = locked.getStatus();
         if (allCompleted) {
-            if ("mandelbrot".equals(locked.getKind())) {
+            if ("mandelbrot".equals(locked.getKind())
+                    || "render_3d".equals(locked.getKind())
+                    || "image_processing".equals(locked.getKind())) {
                 Map<String, Object> params = readMap(locked.getParamsJson());
                 for (Task task : rows) {
                     TaskResult result = task.getResultId() == null ? null : results.findById(task.getResultId()).orElse(null);
@@ -988,11 +1065,21 @@ public class TaskService {
                     }
                 }
                 Map<String, Object> assembled = new LinkedHashMap<>();
-                assembled.put("kind", "mandelbrot");
+                assembled.put("kind", locked.getKind());
                 assembled.put("width", integer(params, "width"));
                 assembled.put("height", integer(params, "height"));
-                assembled.put("max_iter", integer(params, "max_iter"));
-                assembled.put("zoom", integer(params, "zoom", 1));
+                if ("mandelbrot".equals(locked.getKind())) {
+                    assembled.put("max_iter", integer(params, "max_iter"));
+                    assembled.put("zoom", integer(params, "zoom", 1));
+                }
+                if ("render_3d".equals(locked.getKind())) {
+                    assembled.put("samples", integer(params, "samples", 1));
+                    assembled.put("scene", text(params, "scene", "default"));
+                }
+                if ("image_processing".equals(locked.getKind())) {
+                    assembled.put("operation", text(params, "operation", "grayscale"));
+                    assembled.put("asset_id", text(params, "asset_id", ""));
+                }
                 assembled.put("cols", integer(params, "cols"));
                 assembled.put("rows", integer(params, "rows"));
                 locked.setAssembledJson(write(assembled));
@@ -1032,6 +1119,31 @@ public class TaskService {
                             "samples", samples,
                             "pi_estimate", pi
                     )));
+                } else if ("video_processing".equals(locked.getKind())) {
+                    Map<String, Object> params = readMap(locked.getParamsJson());
+                    List<Map<String, Object>> segments = new ArrayList<>();
+                    for (Task task : rows) {
+                        TaskResult result = task.getResultId() == null ? null : results.findById(task.getResultId()).orElse(null);
+                        Map<String, Object> segment = new LinkedHashMap<>();
+                        segment.put("start", task.getStartUnit());
+                        segment.put("end", task.getEndUnit());
+                        segment.put("value", result == null ? 0 : result.getValue());
+                        segment.put("worker_id", task.getAssignedWorker() == null ? null : task.getAssignedWorker().getId());
+                        segment.put("pixels", result == null ? null : result.getPayload());
+                        segments.add(segment);
+                    }
+                    Map<String, Object> assembled = new LinkedHashMap<>();
+                    assembled.put("kind", "video_processing");
+                    assembled.put("operation", text(params, "operation", "grayscale"));
+                    assembled.put("asset_id", text(params, "asset_id", ""));
+                    assembled.put("frame_count", integer(params, "frame_count", locked.getTotalUnits()));
+                    assembled.put("fps", params == null || !(params.get("fps") instanceof Number) ? 2.0 : ((Number) params.get("fps")).doubleValue());
+                    assembled.put("target_width", integer(params, "target_width", 320));
+                    assembled.put("target_height", integer(params, "target_height", 180));
+                    assembled.put("segments", segments);
+                    assembled.put("validation", "structure_and_checksum");
+                    assembled.put("validation_note", "Pixels were folded and ownership-checked. The coordinator does not re-decode the source video codec.");
+                    locked.setAssembledJson(write(assembled));
                 } else {
                     locked.setAssembledJson(write(Map.of("kind", locked.getKind(), "chunks", chunks)));
                 }
@@ -1139,27 +1251,54 @@ public class TaskService {
         Integer y0 = null;
         Integer x1 = null;
         Integer y1 = null;
+        String operation = null;
+        String assetId = null;
+        Integer overlap = null;
+        Integer samples = null;
+        String scene = null;
+        Double fps = null;
         SavedCheckpoint saved = checkpoint(task, job);
         Integer checkpointStep = saved.step();
         Long checkpointSum = saved.sum();
-        if ("mandelbrot".equals(job.getKind()) && job.getParamsJson() != null) {
-            Map<String, Object> params = readMap(job.getParamsJson());
+        Map<String, Object> params = job.getParamsJson() == null ? null : readMap(job.getParamsJson());
+        if (("mandelbrot".equals(job.getKind())
+                || "render_3d".equals(job.getKind())
+                || "image_processing".equals(job.getKind()))
+                && params != null) {
             cols = integer(params, "cols");
             rows = integer(params, "rows");
             width = integer(params, "width");
             height = integer(params, "height");
-            maxIter = integer(params, "max_iter");
-            zoom = integer(params, "zoom", 1);
             int[] rect = TileMath.tileRect(task.getStartUnit(), cols, rows, width, height);
             tile = task.getStartUnit();
             x0 = rect[0];
             y0 = rect[1];
             x1 = rect[2];
             y1 = rect[3];
+            if ("mandelbrot".equals(job.getKind())) {
+                maxIter = integer(params, "max_iter");
+                zoom = integer(params, "zoom", 1);
+            }
+            if ("render_3d".equals(job.getKind())) {
+                samples = integer(params, "samples", 1);
+                scene = text(params, "scene", "default");
+            }
+            if ("image_processing".equals(job.getKind())) {
+                operation = text(params, "operation", "grayscale");
+                assetId = text(params, "asset_id", null);
+                overlap = integer(params, "overlap", 0);
+            }
+        }
+        if ("video_processing".equals(job.getKind()) && params != null) {
+            operation = text(params, "operation", "grayscale");
+            assetId = text(params, "asset_id", null);
+            width = integer(params, "target_width", 320);
+            height = integer(params, "target_height", 180);
+            Object fpsValue = params.get("fps");
+            fps = fpsValue instanceof Number number ? number.doubleValue() : 2.0;
         }
         String inputText = null;
         if ("record_review".equals(job.getKind())) {
-            Map<String, Object> params = readMap(job.getParamsJson());
             Object records = params == null ? null : params.get("records");
             if (records instanceof List<?> list && task.getStartUnit() >= 0 && task.getStartUnit() < list.size()) {
                 Object item = list.get(task.getStartUnit());
@@ -1191,7 +1330,13 @@ public class TaskService {
                 checkpointStep,
                 checkpointSum,
                 job.getWorkMode(),
-                inputText
+                inputText,
+                operation,
+                assetId,
+                overlap,
+                samples,
+                scene,
+                fps
         );
     }
 
@@ -1389,7 +1534,7 @@ public class TaskService {
     }
 
     private static int integer(Map<String, Object> params, String key, Integer fallback) {
-        Object value = params.get(key);
+        Object value = params == null ? null : params.get(key);
         if (value instanceof Number number) {
             return number.intValue();
         }
@@ -1397,5 +1542,14 @@ public class TaskService {
             return fallback;
         }
         throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR, "Unexpected error");
+    }
+
+    private static String text(Map<String, Object> params, String key, String fallback) {
+        Object value = params == null ? null : params.get(key);
+        if (value == null) {
+            return fallback;
+        }
+        String text = String.valueOf(value).trim();
+        return text.isEmpty() ? fallback : text;
     }
 }

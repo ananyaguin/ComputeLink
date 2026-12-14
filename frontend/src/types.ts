@@ -52,11 +52,21 @@ export type Worker = {
 export type JobParams = {
   width: number;
   height: number;
-  max_iter: number;
-  cols: number;
-  rows: number;
-  zoom: number;
-  quality: string;
+  max_iter?: number;
+  cols?: number;
+  rows?: number;
+  zoom?: number;
+  quality?: string;
+  samples?: number;
+  scene?: string;
+  operation?: string;
+  overlap?: number;
+  asset_id?: string;
+  frame_count?: number;
+  fps?: number;
+  frames_per_task?: number;
+  target_width?: number;
+  target_height?: number;
 };
 
 export type ImageTile = {
@@ -78,7 +88,21 @@ export type Assembled =
       samples?: number;
       pi_estimate?: number;
     }
-  | { kind: "mandelbrot"; width: number; height: number; max_iter: number; zoom?: number; cols?: number; rows?: number };
+  | { kind: "mandelbrot"; width: number; height: number; max_iter: number; zoom?: number; cols?: number; rows?: number }
+  | { kind: "render_3d"; width: number; height: number; samples?: number; scene?: string; cols?: number; rows?: number }
+  | { kind: "image_processing"; width: number; height: number; operation?: string; asset_id?: string; cols?: number; rows?: number }
+  | {
+      kind: "video_processing";
+      operation?: string;
+      asset_id?: string;
+      frame_count?: number;
+      fps?: number;
+      target_width?: number;
+      target_height?: number;
+      validation?: string;
+      validation_note?: string;
+      segments?: { start: number; end: number; value: number; worker_id?: string | null; pixels?: string | null }[];
+    };
 
 export type Job = {
   id: string;
@@ -262,6 +286,12 @@ export type ClaimedTask = {
   checkpoint_sum?: number;
   work_mode?: string;
   input_text?: string | null;
+  operation?: string;
+  asset_id?: string;
+  overlap?: number;
+  samples?: number;
+  scene?: string;
+  fps?: number;
 };
 
 export type Heartbeat = {

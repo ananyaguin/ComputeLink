@@ -1,7 +1,10 @@
 package com.computelink.service;
 
+import com.computelink.compute.ImageOps;
+import com.computelink.compute.RenderMath;
 import com.computelink.compute.TileMath;
 import com.computelink.domain.Job;
+import com.computelink.domain.JobAsset;
 import com.computelink.domain.Project;
 import com.computelink.domain.Session;
 import com.computelink.domain.Settings;
@@ -14,10 +17,12 @@ import com.computelink.repository.TaskResultRepository;
 import com.computelink.workload.Workloads;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import java.awt.image.BufferedImage;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import org.springframework.http.HttpStatus;
@@ -28,8 +33,18 @@ import org.springframework.web.server.ResponseStatusException;
 @Service
 public class JobService {
 
-    private static final Set<String> KINDS = Set.of("hash_chain", "mandelbrot", "sum_squares", "monte_carlo_pi", "record_review");
+    private static final Set<String> KINDS = Set.of(
+            "hash_chain",
+            "mandelbrot",
+            "sum_squares",
+            "monte_carlo_pi",
+            "record_review",
+            "render_3d",
+            "image_processing",
+            "video_processing"
+    );
     private static final Set<String> QUALITIES = Set.of("draft", "standard", "fine");
+    private static final Set<String> VIDEO_OPS = Set.of("grayscale", "resize_half", "extract_frames");
     private static final TypeReference<Map<String, Object>> MAP = new TypeReference<>() {
     };
 
@@ -38,6 +53,7 @@ public class JobService {
     private final ProjectRepository projects;
     private final TaskRepository tasks;
     private final TaskResultRepository results;
+    private final AssetService assets;
     private final ObjectMapper json;
 
     public JobService(
@@ -46,6 +62,7 @@ public class JobService {
             ProjectRepository projects,
             TaskRepository tasks,
             TaskResultRepository results,
+            AssetService assets,
             ObjectMapper json
     ) {
         this.kit = kit;
@@ -53,6 +70,7 @@ public class JobService {
         this.projects = projects;
         this.tasks = tasks;
         this.results = results;
+        this.assets = assets;
         this.json = json;
     }
 
@@ -83,6 +101,9 @@ public class JobService {
             case "hash_chain" -> hashChain(session, request, prefs, now);
             case "monte_carlo_pi" -> monteCarloPi(session, request, prefs, now);
             case "record_review" -> recordReview(session, request, prefs, now);
+            case "render_3d" -> render3d(session, request, prefs, now);
+            case "image_processing" -> imageProcessing(session, request, prefs, now);
+            case "video_processing" -> videoProcessing(session, request, prefs, now);
             default -> throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "unsupported job kind");
         };
         kit.publish(session.getId(), "jobs");
@@ -107,7 +128,13 @@ public class JobService {
         Job job = requireJob(jobId);
         kit.requireMaster(job.getSession().getId(), masterToken);
         Map<String, Object> params = readMap(job.getParamsJson());
-        if (!"mandelbrot".equals(job.getKind()) || params == null) {
+        if (params == null) {
+            return List.of();
+        }
+        boolean tiled = "mandelbrot".equals(job.getKind())
+                || "render_3d".equals(job.getKind())
+                || "image_processing".equals(job.getKind());
+        if (!tiled) {
             return List.of();
         }
         int cols = number(params, "cols");
@@ -232,6 +259,199 @@ public class JobService {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Monte Carlo Pi jobs are limited to 5000000 samples");
         }
         return ranged(session, request, prefs, now, "monte_carlo_pi", "Monte Carlo Pi");
+    }
+
+    private Job render3d(Session session, Wire.JobRequest request, Settings prefs, LocalDateTime now) {
+        if (request.width() == null || request.height() == null || request.tiles() == null) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "3D rendering jobs need width, height, and tiles");
+        }
+        int samples = request.samples() == null ? 1 : request.samples();
+        String scene = request.scene() == null || request.scene().isBlank() ? "default" : request.scene().trim().toLowerCase(Locale.ROOT);
+        if (!Set.of("default", "twin").contains(scene)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "unsupported scene; use default or twin");
+        }
+        int[] grid = TileMath.chooseGrid(request.width(), request.height(), request.tiles(), prefs.getMaxTasksPerJob());
+        int count = grid[0] * grid[1];
+        for (int index = 0; index < count; index++) {
+            int[] rect = TileMath.tileRect(index, grid[0], grid[1], request.width(), request.height());
+            if ((rect[2] - rect[0]) * (rect[3] - rect[1]) > RenderMath.MAX_TILE_PIXELS) {
+                throw new ResponseStatusException(
+                        HttpStatus.BAD_REQUEST,
+                        "a tile would be too large to verify; increase the tile count or reduce the image"
+                );
+            }
+        }
+        Map<String, Object> params = new LinkedHashMap<>();
+        params.put("width", request.width());
+        params.put("height", request.height());
+        params.put("cols", grid[0]);
+        params.put("rows", grid[1]);
+        params.put("samples", samples);
+        params.put("scene", scene);
+        params.put("quality", request.quality() == null ? "standard" : request.quality());
+        Job job = new Job();
+        job.setId(kit.newId());
+        job.setSession(session);
+        job.setName(kit.cleanName(request.name(), "3D render", 60));
+        job.setKind("render_3d");
+        job.setStatus(Job.QUEUED);
+        job.setTotalUnits(request.width() * request.height());
+        job.setChunkSize(1);
+        job.setSeed(samples);
+        job.setParamsJson(write(params));
+        job.setCreatedAt(now);
+        describe(job, request);
+        jobs.save(job);
+        for (int index = 0; index < count; index++) {
+            tasks.save(pending(job, index, index + 1, now));
+        }
+        kit.log(session, "job.created", "Job " + job.getName() + " created with " + count + " render tiles");
+        return job;
+    }
+
+    private Job imageProcessing(Session session, Wire.JobRequest request, Settings prefs, LocalDateTime now) {
+        if (request.assetId() == null || request.assetId().isBlank()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "image processing jobs need an uploaded asset_id");
+        }
+        String operation;
+        try {
+            operation = ImageOps.normalizeOp(request.operation());
+        } catch (IllegalArgumentException exception) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, exception.getMessage());
+        }
+        JobAsset asset = assets.require(request.assetId());
+        if (!asset.getSession().getId().equals(session.getId())) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "asset is in another session");
+        }
+        if (!JobAsset.INPUT_IMAGE.equals(asset.getKind())) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "asset must be an input image");
+        }
+        BufferedImage image = assets.loadImage(asset);
+        int width = image.getWidth();
+        int height = image.getHeight();
+        int tiles = request.tiles() == null ? 8 : request.tiles();
+        int overlap = request.overlap() == null ? ("grayscale".equals(operation) || "brightness".equals(operation) || "contrast".equals(operation) ? 0 : 2) : request.overlap();
+        if (overlap < 0 || overlap > 32) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "overlap must be between 0 and 32");
+        }
+        int[] grid = TileMath.chooseGrid(width, height, tiles, prefs.getMaxTasksPerJob());
+        int count = grid[0] * grid[1];
+        for (int index = 0; index < count; index++) {
+            int[] rect = TileMath.tileRect(index, grid[0], grid[1], width, height);
+            if ((rect[2] - rect[0]) * (rect[3] - rect[1]) > TileMath.MAX_TILE_PIXELS) {
+                throw new ResponseStatusException(
+                        HttpStatus.BAD_REQUEST,
+                        "a tile would be too large; increase the tile count"
+                );
+            }
+        }
+        Map<String, Object> params = new LinkedHashMap<>();
+        params.put("width", width);
+        params.put("height", height);
+        params.put("cols", grid[0]);
+        params.put("rows", grid[1]);
+        params.put("operation", operation);
+        params.put("overlap", overlap);
+        params.put("asset_id", asset.getId());
+        Job job = new Job();
+        job.setId(kit.newId());
+        job.setSession(session);
+        job.setName(kit.cleanName(request.name(), "Image filter", 60));
+        job.setKind("image_processing");
+        job.setStatus(Job.QUEUED);
+        job.setTotalUnits(width * height);
+        job.setChunkSize(1);
+        job.setSeed(0);
+        job.setParamsJson(write(params));
+        job.setCreatedAt(now);
+        describe(job, request);
+        double approxGb = Math.max(0.25, (width * height * 4.0) / (1024 * 1024 * 1024));
+        Map<String, Object> requirements = readMap(job.getRequirementsJson());
+        if (requirements == null) {
+            requirements = new LinkedHashMap<>();
+        }
+        requirements.put("min_memory_gb", request.minMemoryGb() == null ? Math.ceil(approxGb * 10) / 10.0 : request.minMemoryGb());
+        requirements.put("image_pixels", width * height);
+        job.setRequirementsJson(write(requirements));
+        jobs.save(job);
+        assets.attach(job, asset.getId());
+        for (int index = 0; index < count; index++) {
+            tasks.save(pending(job, index, index + 1, now));
+        }
+        kit.log(session, "job.created", "Job " + job.getName() + " created with " + count + " image tiles");
+        return job;
+    }
+
+    private Job videoProcessing(Session session, Wire.JobRequest request, Settings prefs, LocalDateTime now) {
+        if (request.assetId() == null || request.assetId().isBlank()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "video processing jobs need an uploaded asset_id");
+        }
+        String operation = request.operation() == null || request.operation().isBlank()
+                ? "grayscale"
+                : request.operation().trim().toLowerCase(Locale.ROOT);
+        if (!VIDEO_OPS.contains(operation)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "unsupported video operation; use grayscale, resize_half, or extract_frames");
+        }
+        JobAsset asset = assets.require(request.assetId());
+        if (!asset.getSession().getId().equals(session.getId())) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "asset is in another session");
+        }
+        if (!JobAsset.INPUT_VIDEO.equals(asset.getKind())) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "asset must be an input video");
+        }
+        int frameCount = request.frameCount() == null ? 24 : request.frameCount();
+        if (frameCount < 1 || frameCount > 600) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "frame_count must be between 1 and 600");
+        }
+        double fps = request.fps() == null ? 2.0 : request.fps();
+        int framesPerTask = request.framesPerTask() == null ? 4 : request.framesPerTask();
+        if (framesPerTask < 1 || framesPerTask > 64) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "frames_per_task must be between 1 and 64");
+        }
+        List<int[]> ranges = new ArrayList<>();
+        for (int cursor = 0; cursor < frameCount; cursor += framesPerTask) {
+            ranges.add(new int[] {cursor, Math.min(frameCount, cursor + framesPerTask)});
+        }
+        if (ranges.size() > prefs.getMaxTasksPerJob()) {
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST,
+                    "job would create " + ranges.size() + " tasks; limit is " + prefs.getMaxTasksPerJob()
+            );
+        }
+        Map<String, Object> params = new LinkedHashMap<>();
+        params.put("operation", operation);
+        params.put("asset_id", asset.getId());
+        params.put("frame_count", frameCount);
+        params.put("fps", fps);
+        params.put("frames_per_task", framesPerTask);
+        params.put("target_width", request.width() == null ? 320 : request.width());
+        params.put("target_height", request.height() == null ? 180 : request.height());
+        Job job = new Job();
+        job.setId(kit.newId());
+        job.setSession(session);
+        job.setName(kit.cleanName(request.name(), "Video process", 60));
+        job.setKind("video_processing");
+        job.setStatus(Job.QUEUED);
+        job.setTotalUnits(frameCount);
+        job.setChunkSize(framesPerTask);
+        job.setSeed(0);
+        job.setParamsJson(write(params));
+        job.setCreatedAt(now);
+        describe(job, request);
+        Map<String, Object> requirements = readMap(job.getRequirementsJson());
+        if (requirements == null) {
+            requirements = new LinkedHashMap<>();
+        }
+        requirements.put("min_memory_gb", request.minMemoryGb() == null ? 1.0 : request.minMemoryGb());
+        requirements.put("needs_video_decode", true);
+        job.setRequirementsJson(write(requirements));
+        jobs.save(job);
+        assets.attach(job, asset.getId());
+        for (int[] range : ranges) {
+            tasks.save(pending(job, range[0], range[1], now));
+        }
+        kit.log(session, "job.created", "Job " + job.getName() + " created with " + ranges.size() + " video segments");
+        return job;
     }
 
     private Job ranged(Session session, Wire.JobRequest request, Settings prefs, LocalDateTime now, String kind, String fallbackName) {

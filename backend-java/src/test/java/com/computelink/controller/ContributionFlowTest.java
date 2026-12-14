@@ -139,7 +139,15 @@ class ContributionFlowTest {
         mockMvc.perform(post("/api/sessions/" + sessionId + "/jobs")
                         .header("X-Master-Token", master)
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"name\":\"Render\",\"kind\":\"render_3d\"}"))
+                        .content("{\"name\":\"Render\",\"kind\":\"render_3d\",\"width\":96,\"height\":64,\"tiles\":4,\"samples\":1,\"scene\":\"default\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.kind").value("render_3d"))
+                .andExpect(jsonPath("$.task_count").value(4));
+
+        mockMvc.perform(post("/api/sessions/" + sessionId + "/jobs")
+                        .header("X-Master-Token", master)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"name\":\"Sim\",\"kind\":\"simulation\"}"))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.detail").value(containsString("execution adapter")));
 

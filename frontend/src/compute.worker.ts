@@ -1,6 +1,8 @@
 import { hashChain } from "./hashchain";
+import { foldBytes as foldImage, processTile, type ImageOp } from "./imageOps";
 import { foldBytes, renderTile } from "./mandelbrot";
 import { monteCarloHits } from "./monteCarlo";
+import { foldBytes as foldRender, renderTile as render3dTile } from "./render3d";
 
 type HashInput = {
   kind?: "hash_chain";
@@ -45,7 +47,29 @@ type SumInput = {
   checkpointSum?: number;
   allowGpu?: boolean;
 };
-type Input = HashInput | ImageInput | BaselineInput | SumInput | MonteInput;
+type Render3dInput = {
+  kind: "render_3d";
+  tile: number;
+  cols: number;
+  rows: number;
+  width: number;
+  height: number;
+  samples?: number;
+  scene?: string;
+};
+type ImageProcessInput = {
+  kind: "image_processing";
+  rgba: Uint8ClampedArray;
+  fullWidth: number;
+  fullHeight: number;
+  x0: number;
+  y0: number;
+  x1: number;
+  y1: number;
+  overlap: number;
+  operation: ImageOp;
+};
+type Input = HashInput | ImageInput | BaselineInput | SumInput | MonteInput | Render3dInput | ImageProcessInput;
 type Scope = {
   onmessage: ((event: MessageEvent<Input>) => void) | null;
   postMessage: (data: unknown) => void;
@@ -174,6 +198,36 @@ async function run(data: Input) {
       },
     );
     scope.postMessage({ type: "done", value: foldBytes(pixels), elapsed_ms: performance.now() - started, pixels });
+    return;
+  }
+  if (data.kind === "render_3d") {
+    const pixels = render3dTile(
+      data.tile,
+      data.cols,
+      data.rows,
+      data.width,
+      data.height,
+      data.samples ?? 1,
+      data.scene ?? "default",
+      (fraction) => scope.postMessage({ type: "progress", fraction }),
+    );
+    scope.postMessage({ type: "done", value: foldRender(pixels), elapsed_ms: performance.now() - started, pixels });
+    return;
+  }
+  if (data.kind === "image_processing") {
+    const pixels = processTile(
+      data.rgba,
+      data.fullWidth,
+      data.fullHeight,
+      data.x0,
+      data.y0,
+      data.x1,
+      data.y1,
+      data.overlap,
+      data.operation,
+      (fraction) => scope.postMessage({ type: "progress", fraction }),
+    );
+    scope.postMessage({ type: "done", value: foldImage(pixels), elapsed_ms: performance.now() - started, pixels });
     return;
   }
   if (data.kind === "sum_squares") {

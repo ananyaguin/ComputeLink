@@ -63,7 +63,7 @@ export function ContributorWorkspace(props: {
   creds: WorkerCreds;
   offers: Offer[];
   history: WorkItem[];
-  onOffer: (action: "accept" | "start" | "stop", jobId: string) => void;
+  onOffer: (action: "accept" | "start" | "stop", jobId: string) => void | Promise<void>;
   onHumanSubmit: (task: ClaimedTask, text: string, notes: string) => Promise<void>;
   onLogout: () => void;
   onPrefs: (next: { gpu: boolean; background: boolean }) => void;
@@ -238,13 +238,15 @@ export function ContributorWorkspace(props: {
               <Metric label="Work status" value={headlineLabel(props.status)} />
             </div>
             <section className="rounded-2xl border border-line bg-card/90 p-4">
-              <h2 className="text-sm font-semibold">Session</h2>
+              <h2 className="text-sm font-semibold">Active Workplace</h2>
               <p className="mt-2 text-base text-muted">
                 {props.current
                   ? `Working on ${props.current.kind}.`
-                  : props.participation === "paused"
-                    ? "Computing is paused. No new tasks will be claimed."
-                    : "Waiting for work."}
+                  : activeOffers.length > 0
+                    ? "Contribution is active. Waiting for an eligible task from the coordinator."
+                    : props.participation === "paused"
+                      ? "Computing is paused. No new tasks will be claimed."
+                      : "No active contribution yet. Open available work, select a job, and accept after reviewing your device capabilities."}
               </p>
               <p className="mt-2 text-sm text-muted">{props.email}</p>
               <p className="mt-1 text-sm text-muted">{CLOSED_PAGE}</p>
@@ -254,6 +256,17 @@ export function ContributorWorkspace(props: {
                 ))}
               </ul>
               <div className="mt-4 flex flex-wrap gap-2">
+                <Button
+                  onClick={() => {
+                    if (props.current || activeOffers.length > 0) setTab("workspace");
+                    else setTab("available");
+                  }}
+                >
+                  {props.current || activeOffers.length > 0 ? "Open Active Workplace" : "Start Contribution"}
+                </Button>
+                <Button tone="ghost" onClick={() => setTab("available")}>
+                  Browse available jobs
+                </Button>
                 {props.participation === "paused" ? (
                   <Button onClick={props.onResume}>Resume computing</Button>
                 ) : (
@@ -284,7 +297,12 @@ export function ContributorWorkspace(props: {
               </label>
             </div>
             {filtered.length === 0 ? (
-              <p className="text-sm text-muted">No published jobs match these filters.</p>
+              <section className="rounded-2xl border border-line bg-card/90 p-4">
+                <p className="text-sm font-medium">No available jobs right now</p>
+                <p className="mt-2 text-sm text-muted">
+                  The coordinator has no published jobs matching these filters. When the owner starts a job, it will appear here automatically.
+                </p>
+              </section>
             ) : (
               <div className="grid gap-3">
                 {filtered.map((offer) => (
@@ -294,27 +312,32 @@ export function ContributorWorkspace(props: {
                     </p>
                     <h3 className="mt-1 text-lg font-semibold">{offer.job_name}</h3>
                     <p className="mt-2 text-sm text-muted">{offer.explanation}</p>
+                    <p className="mt-2 text-sm text-muted">
+                      Tasks {offer.completed_tasks}/{offer.task_count} · Required · {offer.requirements_note || `${offer.min_cores} logical processors`}
+                    </p>
                     <p className="mt-2 text-sm">
-                      Eligibility · {offer.eligibility}
+                      Device suitability · {offer.eligibility}
                       {offer.assessment ? ` · AI: ${offer.assessment.summary}` : ""}
                     </p>
                     <div className="mt-3 flex flex-wrap gap-2">
-                      <Button tone="ghost" onClick={() => setSelectedOffer(offer)}>
+                      <Button
+                        tone="ghost"
+                        onClick={() => {
+                          setSelectedOffer(offer);
+                          setAssessOpen(false);
+                        }}
+                      >
                         View job
                       </Button>
-                      {!offer.accepted ? (
-                        <Button tone="ghost" className="border-accent/40 text-accent hover:bg-accent/10" onClick={() => props.onOffer("accept", offer.job_id)}>
-                          Accept work
-                        </Button>
-                      ) : !offer.contributing ? (
+                      {!offer.accepted || !offer.contributing ? (
                         <Button
-                          disabled={!offer.eligible}
+                          disabled={offer.accepted && !offer.eligible}
                           onClick={() => {
                             setSelectedOffer(offer);
                             setAssessOpen(true);
                           }}
                         >
-                          Start contributing
+                          {offer.accepted ? "Review device & start" : "Select job"}
                         </Button>
                       ) : (
                         <Button tone="ghost" onClick={() => props.onOffer("stop", offer.job_id)}>
@@ -332,16 +355,22 @@ export function ContributorWorkspace(props: {
         {tab === "active" ? (
           <div className="space-y-4">
             {activeOffers.length === 0 && !props.current ? (
-              <p className="text-sm text-muted">No active contributions. Accept a job and start contributing first.</p>
+              <section className="rounded-2xl border border-line bg-card/90 p-4">
+                <p className="text-sm font-medium">No active contributions</p>
+                <p className="mt-2 text-sm text-muted">Select a job under Available Work, review your device capabilities, then Accept &amp; Start Work.</p>
+                <Button className="mt-3" onClick={() => setTab("available")}>
+                  Browse available jobs
+                </Button>
+              </section>
             ) : null}
             {activeOffers.map((offer) => (
               <section key={offer.job_id} className="rounded-2xl border border-line bg-card/90 p-4 text-sm">
                 <p className="font-semibold">{offer.job_name}</p>
                 <p className="text-muted">
-                  {offer.work_mode} · {offer.kind} · {offer.completed_tasks}/{offer.task_count} tasks
+                  {offer.category_label} · {offer.work_mode} · {offer.kind} · {offer.completed_tasks}/{offer.task_count} tasks
                 </p>
                 <Button className="mt-3" tone="ghost" onClick={() => setTab("workspace")}>
-                  Open workspace
+                  Open Active Workplace
                 </Button>
               </section>
             ))}
@@ -354,7 +383,7 @@ export function ContributorWorkspace(props: {
                 <p className="mt-2">{taskTitle(props.current)}</p>
                 <p className="mt-1 text-muted">Progress {percent}%</p>
                 <Button className="mt-3" onClick={() => setTab("workspace")}>
-                  Continue in workspace
+                  Continue in workplace
                 </Button>
               </section>
             ) : null}
@@ -364,11 +393,29 @@ export function ContributorWorkspace(props: {
         {tab === "workspace" ? (
           <div className="space-y-4">
             {!props.current ? (
-              <p className="text-sm text-muted">
-                {props.participation === "paused"
-                  ? "Computing is paused. No new tasks will be claimed."
-                  : "Waiting for an authorized task. Accept a job and press Start contributing."}
-              </p>
+              <section className="rounded-2xl border border-line bg-card/90 p-4 space-y-3">
+                <h2 className="text-sm font-semibold">Active Workplace</h2>
+                {props.participation === "paused" ? (
+                  <p className="text-sm text-muted">Computing is paused. No new tasks will be claimed until you resume.</p>
+                ) : activeOffers.length === 0 ? (
+                  <>
+                    <p className="text-sm text-muted">You have not accepted a job yet. Browse available work, confirm your device capabilities, then Accept &amp; Start Work.</p>
+                    <Button onClick={() => setTab("available")}>Browse available jobs</Button>
+                  </>
+                ) : !props.online ? (
+                  <p className="text-sm text-warn">You are offline. Tasks cannot be claimed until the coordinator connection returns.</p>
+                ) : (
+                  <>
+                    <p className="text-sm text-muted">
+                      Contribution is authorized for {activeOffers.length} job{activeOffers.length === 1 ? "" : "s"}. Waiting for the coordinator to assign an eligible task…
+                    </p>
+                    <p className="text-xs text-muted">Connection · {props.connection} · Heartbeat {props.heartbeatAt || "pending"}</p>
+                    <div className="h-2 overflow-hidden rounded-full bg-ink">
+                      <div className="h-full w-1/3 animate-pulse rounded-full bg-accent/70" />
+                    </div>
+                  </>
+                )}
+              </section>
             ) : props.current.kind === "record_review" || props.current.work_mode === "human" ? (
               <section className="rounded-2xl border border-line bg-card/90 p-4 space-y-3">
                 <h2 className="text-sm font-semibold">Human-assisted workspace</h2>
@@ -573,54 +620,113 @@ export function ContributorWorkspace(props: {
       {selectedOffer ? (
         <div className="fixed inset-0 z-30 flex items-end justify-center bg-ink/70 p-4 sm:items-center" onClick={() => { setSelectedOffer(null); setAssessOpen(false); }}>
           <div className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-2xl border border-line bg-card p-5" onClick={(event) => event.stopPropagation()}>
-            <p className="text-xs text-muted">{selectedOffer.project_name} · {selectedOffer.work_mode}</p>
+            <p className="text-xs text-muted">{selectedOffer.project_name} · {selectedOffer.category_label} · {selectedOffer.work_mode}</p>
             <h2 className="mt-1 text-xl font-semibold">{selectedOffer.job_name}</h2>
             <dl className="mt-3 space-y-2 text-sm">
+              <div><dt className="text-muted">Selected job</dt><dd>{selectedOffer.job_name} ({selectedOffer.kind})</dd></div>
               <div><dt className="text-muted">Purpose</dt><dd>{selectedOffer.purpose}</dd></div>
-              <div><dt className="text-muted">Calculates</dt><dd>{selectedOffer.calculates}</dd></div>
-              <div><dt className="text-muted">Input</dt><dd>{selectedOffer.input_note}</dd></div>
-              <div><dt className="text-muted">Output</dt><dd>{selectedOffer.output_note}</dd></div>
-              <div><dt className="text-muted">Privacy</dt><dd>{selectedOffer.privacy}</dd></div>
-              <div><dt className="text-muted">Device</dt><dd>{selectedOffer.eligibility}</dd></div>
-            </dl>
-            {assessOpen && selectedOffer.assessment ? (
-              <div className="mt-4 rounded-xl border border-line bg-ink/40 p-3 text-sm">
-                <p className="font-medium">AI device assessment</p>
-                <p className="mt-1">{selectedOffer.assessment.summary}</p>
-                <p className="mt-1 text-muted">{selectedOffer.assessment.resource_note}</p>
-                <p className="text-muted">Recommended task size · {selectedOffer.assessment.recommended_task_size}</p>
-                <p className="text-muted">Duration · {selectedOffer.assessment.duration_note}</p>
-                {selectedOffer.assessment.warning ? <p className="mt-1 text-warn">{selectedOffer.assessment.warning}</p> : null}
-                <p className="mt-2 text-xs text-muted">Source · {selectedOffer.assessment.source}. AI cannot authorize work.</p>
-              </div>
-            ) : null}
-            <div className="mt-4 flex flex-wrap gap-2">
-              {!selectedOffer.accepted ? (
-                <Button
-                  onClick={() => {
-                    props.onOffer("accept", selectedOffer.job_id);
-                    setSelectedOffer(null);
-                    setAssessOpen(false);
-                  }}
-                >
-                  Accept work
-                </Button>
-              ) : !selectedOffer.contributing ? (
-                <Button
-                  disabled={!selectedOffer.eligible}
-                  onClick={() => {
-                    props.onOffer("start", selectedOffer.job_id);
-                    setSelectedOffer(null);
-                    setAssessOpen(false);
-                    setTab("workspace");
-                  }}
-                >
-                  Confirm start contributing
-                </Button>
+              <div><dt className="text-muted">Expected task type</dt><dd>{selectedOffer.calculates}</dd></div>
+              <div><dt className="text-muted">Required resources</dt><dd>{selectedOffer.requirements_note || `${selectedOffer.min_cores} logical processors`}</dd></div>
+              <div><dt className="text-muted">Device suitability</dt><dd>{selectedOffer.eligibility}</dd></div>
+              {!selectedOffer.eligible ? (
+                <div><dt className="text-muted">Compatibility</dt><dd className="text-warn">{selectedOffer.eligibility}</dd></div>
               ) : null}
-              <Button tone="ghost" onClick={() => { setSelectedOffer(null); setAssessOpen(false); }}>
-                Cancel
-              </Button>
+            </dl>
+            {assessOpen ? (
+              <div className="mt-4 space-y-3 rounded-xl border border-line bg-ink/40 p-3 text-sm">
+                <p className="font-medium">Device capability confirmation</p>
+                <div>
+                  <p className="text-xs uppercase tracking-wide text-muted">CPU</p>
+                  <p>Logical processors · {props.device.hardware_concurrency == null ? "Unavailable" : props.device.hardware_concurrency} (browser-reported)</p>
+                  <p className="text-muted">Benchmark · {props.benchmarkMs == null ? "Not measured yet" : formatMs(props.benchmarkMs)}</p>
+                  <p className="text-muted">Suitability · {selectedOffer.eligible ? "Meets published CPU requirements" : selectedOffer.eligibility}</p>
+                </div>
+                <div>
+                  <p className="text-xs uppercase tracking-wide text-muted">Memory</p>
+                  <p>
+                    Device memory estimate ·{" "}
+                    {props.device.device_memory_gb == null ? "Unavailable" : `${props.device.device_memory_gb} GB`}
+                    {props.device.memory_source === "deviceMemory" ? " (navigator.deviceMemory, coarse)" : ""}
+                  </p>
+                  <p className="text-muted">
+                    JavaScript heap · {props.device.js_heap_mb == null ? "Unavailable" : `${props.device.js_heap_mb} MB`} (browser JS heap, not physical RAM)
+                  </p>
+                </div>
+                <div>
+                  <p className="text-xs uppercase tracking-wide text-muted">GPU</p>
+                  <p>WebGPU API · {"gpu" in navigator ? "Present" : "Not present"}</p>
+                  <p>Adapter detected · {props.device.gpu_available ? props.device.gpu_adapter ?? "Yes" : "No"}</p>
+                  <p className="text-muted">GPU memory size and utilization are not exposed by this browser.</p>
+                </div>
+                <div>
+                  <p className="text-xs uppercase tracking-wide text-muted">Network</p>
+                  <p>Coordinator · {props.connection}</p>
+                  <p>Online · {props.online ? "Yes" : "No"} · Sync · {pendingOffline > 0 ? `${pendingOffline} pending` : "Clear"}</p>
+                </div>
+                {selectedOffer.assessment ? (
+                  <div className="border-t border-line pt-3">
+                    <p className="font-medium">AI advice (non-authoritative)</p>
+                    <p className="mt-1">{selectedOffer.assessment.summary}</p>
+                    <p className="mt-1 text-muted">{selectedOffer.assessment.resource_note}</p>
+                    <p className="text-muted">Duration · {selectedOffer.assessment.duration_note}</p>
+                    {selectedOffer.assessment.warning ? <p className="mt-1 text-warn">{selectedOffer.assessment.warning}</p> : null}
+                    <p className="mt-2 text-xs text-muted">Source · {selectedOffer.assessment.source}. AI cannot authorize work.</p>
+                  </div>
+                ) : null}
+              </div>
+            ) : (
+              <dl className="mt-3 space-y-2 text-sm">
+                <div><dt className="text-muted">Input</dt><dd>{selectedOffer.input_note}</dd></div>
+                <div><dt className="text-muted">Output</dt><dd>{selectedOffer.output_note}</dd></div>
+                <div><dt className="text-muted">Privacy</dt><dd>{selectedOffer.privacy}</dd></div>
+              </dl>
+            )}
+            <div className="mt-4 flex flex-wrap gap-2">
+              {assessOpen ? (
+                <>
+                  <Button
+                    disabled={!selectedOffer.eligible || busy}
+                    onClick={() => {
+                      setBusy(true);
+                      const jobId = selectedOffer.job_id;
+                      const needsAccept = !selectedOffer.accepted;
+                      void (async () => {
+                        try {
+                          if (needsAccept) await props.onOffer("accept", jobId);
+                          await props.onOffer("start", jobId);
+                          setSelectedOffer(null);
+                          setAssessOpen(false);
+                          setTab("workspace");
+                        } finally {
+                          setBusy(false);
+                        }
+                      })();
+                    }}
+                  >
+                    Accept &amp; Start Work
+                  </Button>
+                  <Button
+                    tone="ghost"
+                    onClick={() => {
+                      setSelectedOffer(null);
+                      setAssessOpen(false);
+                    }}
+                  >
+                    Decline
+                  </Button>
+                </>
+              ) : (
+                <>
+                  <Button
+                    onClick={() => setAssessOpen(true)}
+                  >
+                    Continue to device check
+                  </Button>
+                  <Button tone="ghost" onClick={() => { setSelectedOffer(null); setAssessOpen(false); }}>
+                    Close
+                  </Button>
+                </>
+              )}
             </div>
           </div>
         </div>

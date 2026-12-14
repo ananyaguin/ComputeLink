@@ -200,6 +200,41 @@ export const api = {
     request<Job[]>(`/api/sessions/${sessionId}/jobs`, master(token)),
   createJob: (sessionId: string, token: string, body: Record<string, unknown>) =>
     request<Job>(`/api/sessions/${sessionId}/jobs`, { method: "POST", ...master(token), body }),
+  uploadAsset: async (sessionId: string, token: string, file: File, kind: "image" | "video") => {
+    const body = new FormData();
+    body.append("file", file);
+    body.append("kind", kind);
+    const headers = new Headers();
+    headers.set("X-Master-Token", token);
+    let response: Response;
+    try {
+      response = await fetch(`${backendOrigin()}/api/sessions/${sessionId}/assets`, {
+        method: "POST",
+        headers,
+        body,
+      });
+    } catch {
+      throw unreachable();
+    }
+    if (!response.ok) {
+      let payload: unknown = null;
+      try {
+        payload = await response.json();
+      } catch {
+        payload = null;
+      }
+      throw new ApiError(response.status, messageFrom(payload, "Upload failed."));
+    }
+    return (await response.json()) as {
+      id: string;
+      kind: string;
+      content_type: string;
+      byte_size: number;
+      original_name: string;
+      width: number | null;
+      height: number | null;
+    };
+  },
   workloads: () => request<WorkloadInfo[]>("/api/workloads"),
   projects: (sessionId: string, token: string) =>
     request<ProjectInfo[]>(`/api/sessions/${sessionId}/projects`, master(token)),

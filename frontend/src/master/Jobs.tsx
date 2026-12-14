@@ -1,16 +1,68 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { api } from "../api";
-import { FractalCanvas } from "../fractal";
+import { FractalCanvas, LuminanceCanvas } from "../fractal";
 import { ago, formatMs, shortId } from "../format";
 import { runLocalBaseline } from "../runTask";
 import { Button, Card, Empty, Field, Pill, inputClass } from "../ui";
 import type { ImageTile, ProjectInfo, WorkloadInfo } from "../types";
 import type { PanelProps } from "./props";
 
-type Kind = "mandelbrot" | "hash_chain" | "sum_squares" | "monte_carlo_pi" | "record_review";
+type Kind =
+  | "mandelbrot"
+  | "hash_chain"
+  | "sum_squares"
+  | "monte_carlo_pi"
+  | "record_review"
+  | "render_3d"
+  | "image_processing"
+  | "video_processing";
 type Quality = "draft" | "standard" | "fine";
+type Scene = "default" | "twin";
+type ImageOperation = "grayscale" | "blur" | "edge" | "brightness" | "contrast" | "sharpen";
+type VideoOperation = "grayscale" | "resize_half" | "extract_frames";
 
 const qualityIters: Record<Quality, number> = { draft: 40, standard: 80, fine: 160 };
+
+function parseKind(value: string): Kind | null {
+  switch (value) {
+    case "mandelbrot":
+    case "hash_chain":
+    case "sum_squares":
+    case "monte_carlo_pi":
+    case "record_review":
+    case "render_3d":
+    case "image_processing":
+    case "video_processing":
+      return value;
+    default:
+      return null;
+  }
+}
+
+function defaultName(kind: Kind): string {
+  switch (kind) {
+    case "mandelbrot":
+      return "Mandelbrot set";
+    case "hash_chain":
+      return "Range scan";
+    case "sum_squares":
+      return "Sum of squares";
+    case "monte_carlo_pi":
+      return "Monte Carlo Pi";
+    case "record_review":
+      return "Record review";
+    case "render_3d":
+      return "3D render";
+    case "image_processing":
+      return "Image filter";
+    case "video_processing":
+      return "Video process";
+    default: {
+      const _exhaustive: never = kind;
+      return _exhaustive;
+    }
+  }
+}
 
 function statusLine(rows: { status: string; attempt_number: number }[]): string {
   const count = (status: string) => rows.filter((task) => task.status === status).length;
@@ -30,6 +82,12 @@ function kindLabel(kind: string): string {
       return "Monte Carlo Pi";
     case "record_review":
       return "Record review (human)";
+    case "render_3d":
+      return "3D render";
+    case "image_processing":
+      return "Image processing";
+    case "video_processing":
+      return "Video processing";
     default:
       return kind;
   }
@@ -45,6 +103,15 @@ export function Jobs({ data, now, masterToken, reload, reportError }: PanelProps
   const [maxIter, setMaxIter] = useState(80);
   const [zoom, setZoom] = useState(1);
   const [tiles, setTiles] = useState(12);
+  const [samples, setSamples] = useState(1);
+  const [scene, setScene] = useState<Scene>("default");
+  const [assetFile, setAssetFile] = useState<File | null>(null);
+  const [imageOperation, setImageOperation] = useState<ImageOperation>("grayscale");
+  const [videoOperation, setVideoOperation] = useState<VideoOperation>("grayscale");
+  const [overlap, setOverlap] = useState(0);
+  const [frameCount, setFrameCount] = useState(24);
+  const [fps, setFps] = useState(2);
+  const [framesPerTask, setFramesPerTask] = useState(4);
   const [pixels, setPixels] = useState<Record<string, ImageTile[]>>({});
   const [baseline, setBaseline] = useState<Record<string, number | "running">>({});
   const [total, setTotal] = useState(200_000);
@@ -102,34 +169,80 @@ export function Jobs({ data, now, masterToken, reload, reportError }: PanelProps
         publish: false,
         min_cores: minCores,
       };
-      if (kind === "mandelbrot") {
-        await api.createJob(data.session.id, masterToken, {
-          ...shared,
-          width,
-          height,
-          max_iter: maxIter,
-          zoom,
-          tiles,
-          quality,
-        });
-      } else if (kind === "hash_chain" || kind === "sum_squares" || kind === "monte_carlo_pi") {
-        await api.createJob(data.session.id, masterToken, {
-          ...shared,
-          total_units: total,
-          chunk_size: chunk,
-        });
-      } else if (kind === "record_review") {
-        const records = recordsText
-          .split("\n")
-          .map((line) => line.trim())
-          .filter(Boolean);
-        await api.createJob(data.session.id, masterToken, {
-          ...shared,
-          records,
-        });
-      } else {
-        const unexpected: never = kind;
-        throw new Error(unexpected);
+      switch (kind) {
+        case "mandelbrot":
+          await api.createJob(data.session.id, masterToken, {
+            ...shared,
+            width,
+            height,
+            max_iter: maxIter,
+            zoom,
+            tiles,
+            quality,
+          });
+          break;
+        case "hash_chain":
+        case "sum_squares":
+        case "monte_carlo_pi":
+          await api.createJob(data.session.id, masterToken, {
+            ...shared,
+            total_units: total,
+            chunk_size: chunk,
+          });
+          break;
+        case "record_review": {
+          const records = recordsText
+            .split("\n")
+            .map((line) => line.trim())
+            .filter(Boolean);
+          await api.createJob(data.session.id, masterToken, {
+            ...shared,
+            records,
+          });
+          break;
+        }
+        case "render_3d":
+          await api.createJob(data.session.id, masterToken, {
+            ...shared,
+            width,
+            height,
+            tiles,
+            samples,
+            scene,
+            quality,
+          });
+          break;
+        case "image_processing": {
+          if (!assetFile) throw new Error("Choose an image file to upload.");
+          const uploaded = await api.uploadAsset(data.session.id, masterToken, assetFile, "image");
+          await api.createJob(data.session.id, masterToken, {
+            ...shared,
+            asset_id: uploaded.id,
+            operation: imageOperation,
+            tiles,
+            overlap,
+          });
+          break;
+        }
+        case "video_processing": {
+          if (!assetFile) throw new Error("Choose a video file to upload.");
+          const uploaded = await api.uploadAsset(data.session.id, masterToken, assetFile, "video");
+          await api.createJob(data.session.id, masterToken, {
+            ...shared,
+            asset_id: uploaded.id,
+            operation: videoOperation,
+            frame_count: frameCount,
+            fps,
+            frames_per_task: framesPerTask,
+            width,
+            height,
+          });
+          break;
+        }
+        default: {
+          const unexpected: never = kind;
+          throw new Error(unexpected);
+        }
       }
       setOpen(false);
       await reload();
@@ -141,7 +254,11 @@ export function Jobs({ data, now, masterToken, reload, reportError }: PanelProps
   }
 
   const watch = data.jobs
-    .filter((job) => job.kind === "mandelbrot" && job.completed_tasks > 0)
+    .filter(
+      (job) =>
+        (job.kind === "mandelbrot" || job.kind === "render_3d" || job.kind === "image_processing") &&
+        job.completed_tasks > 0,
+    )
     .map((job) => `${job.id}:${job.completed_tasks}`)
     .join(",");
 
@@ -217,14 +334,11 @@ export function Jobs({ data, now, masterToken, reload, reportError }: PanelProps
                   const next = event.target.value;
                   setCategory(next);
                   const runnable = workloads.find((item) => item.category === next && item.executable);
-                  if (
-                    runnable &&
-                    (runnable.id === "hash_chain" ||
-                      runnable.id === "sum_squares" ||
-                      runnable.id === "mandelbrot" ||
-                      runnable.id === "record_review")
-                  ) {
-                    setKind(runnable.id);
+                  const nextKind = runnable ? parseKind(runnable.id) : null;
+                  if (nextKind) {
+                    setKind(nextKind);
+                    setName(defaultName(nextKind));
+                    setAssetFile(null);
                   }
                 }}
               >
@@ -245,29 +359,11 @@ export function Jobs({ data, now, masterToken, reload, reportError }: PanelProps
                 className={inputClass}
                 value={kind}
                 onChange={(event) => {
-                  const next = event.target.value;
-                  const kindNext: Kind =
-                    next === "hash_chain"
-                      ? "hash_chain"
-                      : next === "sum_squares"
-                        ? "sum_squares"
-                        : next === "monte_carlo_pi"
-                          ? "monte_carlo_pi"
-                          : next === "record_review"
-                            ? "record_review"
-                            : "mandelbrot";
+                  const kindNext = parseKind(event.target.value);
+                  if (!kindNext) return;
                   setKind(kindNext);
-                  setName(
-                    kindNext === "mandelbrot"
-                      ? "Mandelbrot set"
-                      : kindNext === "sum_squares"
-                        ? "Sum of squares"
-                        : kindNext === "monte_carlo_pi"
-                          ? "Monte Carlo Pi"
-                          : kindNext === "record_review"
-                            ? "Record review"
-                            : "Range scan",
-                  );
+                  setName(defaultName(kindNext));
+                  setAssetFile(null);
                 }}
               >
                 {executable.map((item) => (
@@ -334,6 +430,96 @@ export function Jobs({ data, now, masterToken, reload, reportError }: PanelProps
                   required
                 />
               </Field>
+            ) : kind === "render_3d" ? (
+              <>
+                <Field label="Image width">
+                  <input className={inputClass} type="number" min={48} max={4096} value={width} onChange={(event) => setWidth(Number(event.target.value))} required />
+                </Field>
+                <Field label="Image height">
+                  <input className={inputClass} type="number" min={48} max={4096} value={height} onChange={(event) => setHeight(Number(event.target.value))} required />
+                </Field>
+                <Field label="Tile count" hint={`At most ${data.settings.max_tasks_per_job} tasks.`}>
+                  <input className={inputClass} type="number" min={1} max={500} value={tiles} onChange={(event) => setTiles(Number(event.target.value))} required />
+                </Field>
+                <Field label="Samples per pixel">
+                  <input className={inputClass} type="number" min={1} max={4} value={samples} onChange={(event) => setSamples(Number(event.target.value))} required />
+                </Field>
+                <Field label="Scene">
+                  <select className={inputClass} value={scene} onChange={(event) => setScene(event.target.value as Scene)}>
+                    <option value="default">Default</option>
+                    <option value="twin">Twin</option>
+                  </select>
+                </Field>
+                <Field label="Quality" hint="Optional label stored with the job.">
+                  <select className={inputClass} value={quality} onChange={(event) => setQuality(event.target.value as Quality)}>
+                    <option value="draft">Draft</option>
+                    <option value="standard">Standard</option>
+                    <option value="fine">Fine</option>
+                  </select>
+                </Field>
+              </>
+            ) : kind === "image_processing" ? (
+              <>
+                <Field label="Image file">
+                  <input
+                    className={inputClass}
+                    type="file"
+                    accept="image/*"
+                    onChange={(event) => setAssetFile(event.target.files?.[0] ?? null)}
+                    required
+                  />
+                </Field>
+                <Field label="Operation">
+                  <select className={inputClass} value={imageOperation} onChange={(event) => setImageOperation(event.target.value as ImageOperation)}>
+                    <option value="grayscale">Grayscale</option>
+                    <option value="blur">Blur</option>
+                    <option value="edge">Edge</option>
+                    <option value="brightness">Brightness</option>
+                    <option value="contrast">Contrast</option>
+                    <option value="sharpen">Sharpen</option>
+                  </select>
+                </Field>
+                <Field label="Tile count" hint={`At most ${data.settings.max_tasks_per_job} tasks.`}>
+                  <input className={inputClass} type="number" min={1} max={500} value={tiles} onChange={(event) => setTiles(Number(event.target.value))} required />
+                </Field>
+                <Field label="Overlap" hint="Neighbourhood filters usually need 2.">
+                  <input className={inputClass} type="number" min={0} max={32} value={overlap} onChange={(event) => setOverlap(Number(event.target.value))} required />
+                </Field>
+              </>
+            ) : kind === "video_processing" ? (
+              <>
+                <Field label="Video file">
+                  <input
+                    className={inputClass}
+                    type="file"
+                    accept="video/*"
+                    onChange={(event) => setAssetFile(event.target.files?.[0] ?? null)}
+                    required
+                  />
+                </Field>
+                <Field label="Operation">
+                  <select className={inputClass} value={videoOperation} onChange={(event) => setVideoOperation(event.target.value as VideoOperation)}>
+                    <option value="grayscale">Grayscale</option>
+                    <option value="resize_half">Resize half</option>
+                    <option value="extract_frames">Extract frames</option>
+                  </select>
+                </Field>
+                <Field label="Frame count">
+                  <input className={inputClass} type="number" min={1} max={600} value={frameCount} onChange={(event) => setFrameCount(Number(event.target.value))} required />
+                </Field>
+                <Field label="FPS">
+                  <input className={inputClass} type="number" min={0.1} max={60} step={0.1} value={fps} onChange={(event) => setFps(Number(event.target.value))} required />
+                </Field>
+                <Field label="Frames per task">
+                  <input className={inputClass} type="number" min={1} max={64} value={framesPerTask} onChange={(event) => setFramesPerTask(Number(event.target.value))} required />
+                </Field>
+                <Field label="Target width">
+                  <input className={inputClass} type="number" min={48} max={4096} value={width} onChange={(event) => setWidth(Number(event.target.value))} required />
+                </Field>
+                <Field label="Target height">
+                  <input className={inputClass} type="number" min={48} max={4096} value={height} onChange={(event) => setHeight(Number(event.target.value))} required />
+                </Field>
+              </>
             ) : null}
             </>
             ) : null}
@@ -354,7 +540,11 @@ export function Jobs({ data, now, masterToken, reload, reportError }: PanelProps
       ) : (
         data.jobs.map((job) => {
           const pct = job.task_count === 0 ? 0 : Math.round((job.completed_tasks / job.task_count) * 100);
-          const image = job.kind === "mandelbrot" && job.params ? job.params : null;
+          const fractal = job.kind === "mandelbrot" && job.params ? job.params : null;
+          const luminance =
+            (job.kind === "render_3d" || job.kind === "image_processing") && job.params && job.completed_tasks > 0
+              ? job.params
+              : null;
           const rows = pixels[job.id] ?? [];
           const local = baseline[job.id];
           const distributed = job.completed_at ? Date.parse(job.completed_at) - Date.parse(job.created_at) : null;
@@ -364,6 +554,25 @@ export function Jobs({ data, now, masterToken, reload, reportError }: PanelProps
             share.set(task.assigned_worker_id, (share.get(task.assigned_worker_id) ?? 0) + 1);
           }
           const names = new Map(data.workers.map((worker) => [worker.id, worker.display_name]));
+          const paramBits = job.params
+            ? [
+                job.params.width != null && job.params.height != null ? `${job.params.width}×${job.params.height}` : null,
+                job.params.target_width != null && job.params.target_height != null
+                  ? `target ${job.params.target_width}×${job.params.target_height}`
+                  : null,
+                job.params.max_iter != null ? `${job.params.max_iter} iterations` : null,
+                job.params.zoom != null ? `zoom ${job.params.zoom}` : null,
+                job.params.quality ?? null,
+                job.params.samples != null ? `${job.params.samples} samples` : null,
+                job.params.scene ? `scene ${job.params.scene}` : null,
+                job.params.operation ?? null,
+                job.params.overlap != null ? `overlap ${job.params.overlap}` : null,
+                job.params.frame_count != null ? `${job.params.frame_count} frames` : null,
+                job.params.fps != null ? `${job.params.fps} fps` : null,
+                job.params.frames_per_task != null ? `${job.params.frames_per_task}/task` : null,
+                job.params.cols != null && job.params.rows != null ? `${job.params.cols * job.params.rows} tiles` : null,
+              ].filter(Boolean)
+            : [];
           return (
             <Card key={job.id} title={job.name} action={<Pill value={job.paused ? "paused" : job.status} />}>
               <p className="text-sm text-muted">
@@ -396,10 +605,8 @@ export function Jobs({ data, now, masterToken, reload, reportError }: PanelProps
                   {job.total_units.toLocaleString()} {job.kind === "monte_carlo_pi" ? "samples" : "steps"} · {job.chunk_size.toLocaleString()} per task · seed {job.seed}
                 </p>
               ) : null}
-              {job.params ? (
-                <p className="mt-1 text-xs text-muted">
-                  {job.params.width}×{job.params.height} · {job.params.max_iter} iterations · zoom {job.params.zoom ?? 1} · {job.params.quality} · {job.params.cols * job.params.rows} tiles
-                </p>
+              {paramBits.length > 0 ? (
+                <p className="mt-1 text-xs text-muted">{paramBits.join(" · ")}</p>
               ) : null}
               <p className="mt-2 text-xs text-muted">
                 {statusLine(data.tasks.filter((task) => task.job_id === job.id))}
@@ -414,12 +621,12 @@ export function Jobs({ data, now, masterToken, reload, reportError }: PanelProps
                 </p>
               ) : null}
               {job.failed_tasks > 0 ? <p className="mt-2 text-sm text-warn">{job.failed_tasks} failed. Requeue them from Failure Recovery.</p> : null}
-              {image ? (
+              {fractal ? (
                 <div className="mt-4">
                   <p className="mb-2 text-sm text-muted">
                     {rows.length}/{job.task_count} tiles assembled from worker pixels.
                   </p>
-                  <FractalCanvas width={image.width} height={image.height} maxIter={image.max_iter} tiles={rows} />
+                  <FractalCanvas width={fractal.width} height={fractal.height} maxIter={fractal.max_iter ?? 80} tiles={rows} />
                   <div className="mt-3 flex flex-wrap items-center gap-3">
                     <Button tone="ghost" disabled={local === "running"} onClick={() => void measure(job.id)}>
                       {local === "running" ? "Measuring local baseline…" : "Measure local baseline"}
@@ -434,11 +641,25 @@ export function Jobs({ data, now, masterToken, reload, reportError }: PanelProps
                   ) : null}
                 </div>
               ) : null}
+              {luminance ? (
+                <div className="mt-4">
+                  <p className="mb-2 text-sm text-muted">
+                    {rows.length}/{job.task_count} tiles assembled from worker luminance.
+                  </p>
+                  <LuminanceCanvas width={luminance.width} height={luminance.height} tiles={rows} />
+                </div>
+              ) : null}
               {job.assembled?.kind === "monte_carlo_pi" ? (
                 <p className="mt-3 text-sm">
                   π estimate {(job.assembled.pi_estimate ?? 0).toFixed(6)} · hits {job.assembled.hits?.toLocaleString()} / samples{" "}
                   {job.assembled.samples?.toLocaleString()}
                 </p>
+              ) : null}
+              {job.assembled?.kind === "video_processing" ? (
+                <div className="mt-3 space-y-1 text-sm">
+                  <p>{job.assembled.segments?.length ?? 0} segments assembled.</p>
+                  {job.assembled.validation_note ? <p className="text-muted">{job.assembled.validation_note}</p> : null}
+                </div>
               ) : null}
               {job.assembled?.kind === "hash_chain" || job.assembled?.kind === "sum_squares" || job.assembled?.kind === "monte_carlo_pi" ? (
                 <details className="mt-3">

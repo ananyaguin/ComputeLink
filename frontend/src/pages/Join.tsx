@@ -12,7 +12,16 @@ import {
 import { assessDevice, readDevice, type DeviceInfo } from "../device";
 import { formatMs, shortId } from "../format";
 import { clearCheckpoint, drainResults, loadCheckpoint, queueResult, saveCheckpoint, syncCheckpoint } from "../offline";
-import { Cancelled, runHashChain, runMandelbrot, runMonteCarloPi, runSumSquares } from "../runTask";
+import {
+  Cancelled,
+  runHashChain,
+  runImageProcessing,
+  runMandelbrot,
+  runMonteCarloPi,
+  runRender3d,
+  runSumSquares,
+  runVideoProcessing,
+} from "../runTask";
 import { releaseWakeLock, requestWakeLock } from "../wakeLock";
 import { openSocket, type SocketState } from "../socket";
 import {
@@ -314,7 +323,10 @@ export function Join({ sessionId: routeSessionId, token }: { sessionId: string; 
         task.kind !== "hash_chain" &&
         task.kind !== "mandelbrot" &&
         task.kind !== "sum_squares" &&
-        task.kind !== "monte_carlo_pi"
+        task.kind !== "monte_carlo_pi" &&
+        task.kind !== "render_3d" &&
+        task.kind !== "image_processing" &&
+        task.kind !== "video_processing"
       ) {
         await api.release(task, active.workerId, active.workerToken);
         state.paused = true;
@@ -375,6 +387,12 @@ export function Join({ sessionId: routeSessionId, token }: { sessionId: string; 
         const handle =
           task.kind === "mandelbrot"
               ? runMandelbrot(task, onProgress)
+              : task.kind === "render_3d"
+              ? runRender3d(task, onProgress)
+              : task.kind === "image_processing"
+              ? runImageProcessing(task, active.workerId, active.workerToken, onProgress)
+              : task.kind === "video_processing"
+              ? runVideoProcessing(task, active.workerId, active.workerToken, onProgress)
               : task.kind === "sum_squares"
               ? runSumSquares(task, onProgress, onCheckpoint, loadWorkerPrefs().gpu)
               : task.kind === "monte_carlo_pi"
@@ -488,9 +506,11 @@ export function Join({ sessionId: routeSessionId, token }: { sessionId: string; 
         const claimedTask = claimed.task;
         const resumed = resumeFrom(claimedTask);
         push(
-          claimedTask.kind === "mandelbrot"
+          claimedTask.kind === "mandelbrot" || claimedTask.kind === "render_3d" || claimedTask.kind === "image_processing"
             ? `Claimed tile ${claimedTask.tile ?? claimedTask.start}. A dropped connection restarts this tile.`
-            : `Claimed ${claimedTask.start.toLocaleString()}–${claimedTask.end.toLocaleString()}${resumed ? " from a checkpoint" : ""}.`,
+            : claimedTask.kind === "video_processing"
+              ? `Claimed video frames ${claimedTask.start.toLocaleString()}–${claimedTask.end.toLocaleString()}.`
+              : `Claimed ${claimedTask.start.toLocaleString()}–${claimedTask.end.toLocaleString()}${resumed ? " from a checkpoint" : ""}.`,
         );
         void execute(claimedTask)
           .catch(fail)
@@ -776,7 +796,7 @@ export function Join({ sessionId: routeSessionId, token }: { sessionId: string; 
         creds={creds}
         offers={offers}
         history={history}
-        onOffer={(action, jobId) => void changeOffer(action, jobId)}
+        onOffer={(action, jobId) => changeOffer(action, jobId)}
         onHumanSubmit={async (task, text, notes) => {
           const started = Date.now();
           const ack = await api.humanResult(task, creds.workerId, creds.workerToken, text, Date.now() - started, notes);

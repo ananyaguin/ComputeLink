@@ -69,7 +69,15 @@ public final class Wire {
             @DecimalMin("0") @DecimalMax("512") Double minMemoryGb,
             Boolean requiresGpu,
             @Size(max = 24) String workMode,
-            List<@Size(max = 4000) String> records
+            List<@Size(max = 4000) String> records,
+            @Size(max = 32) String assetId,
+            @Size(max = 24) String operation,
+            @Size(max = 24) String scene,
+            @Min(1) @Max(4) Integer samples,
+            @Min(0) @Max(32) Integer overlap,
+            @Min(1) @Max(600) Integer frameCount,
+            @DecimalMin("0.1") @DecimalMax("60") Double fps,
+            @Min(1) @Max(64) Integer framesPerTask
     ) {
     }
 
@@ -79,9 +87,24 @@ public final class Wire {
             @DecimalMin("0") @DecimalMax("1") Double fraction,
             @Min(0) Long value,
             @DecimalMin("0") @DecimalMax("600000") Double elapsedMs,
-            @Size(max = 250_000) String pixels,
+            @Size(max = 900_000) String pixels,
             @Size(max = 20_000) String text,
             @Size(max = 1000) String notes
+    ) {
+    }
+
+    public record AssetView(
+            String id,
+            String jobId,
+            String sessionId,
+            String kind,
+            String contentType,
+            long byteSize,
+            String originalName,
+            Integer width,
+            Integer height,
+            Long durationMs,
+            String createdAt
     ) {
     }
 
@@ -258,7 +281,13 @@ public final class Wire {
             Integer checkpointStep,
             Long checkpointSum,
             String workMode,
-            String inputText
+            String inputText,
+            String operation,
+            String assetId,
+            Integer overlap,
+            Integer samples,
+            String scene,
+            Double fps
     ) {
     }
 
