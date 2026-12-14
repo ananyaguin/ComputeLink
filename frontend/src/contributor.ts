@@ -52,7 +52,7 @@ export function connectionState(input: {
   heartbeatFailed: boolean;
 }): ConnectionState {
   const down = !input.online || input.heartbeatFailed || input.workerStatus === "offline";
-  if (input.syncFailed && !input.syncing) return "sync_failed";
+  if (input.syncFailed && !input.syncing && !down) return "sync_failed";
   switch (input.socket) {
     case "unauthorized":
       return "disconnected";

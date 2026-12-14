@@ -63,6 +63,56 @@ class CheckpointFlowTest {
     }
 
     @Test
+    void staleCheckpointCannotOverwriteNewerProgress() throws Exception {
+        String[] session = open("Stale");
+        mockMvc.perform(post("/api/sessions/" + session[0] + "/jobs")
+                        .header("X-Master-Token", session[1])
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"name\":\"chain\",\"kind\":\"hash_chain\",\"total_units\":8,\"chunk_size\":8}"))
+                .andExpect(status().isOk());
+        String claim = claim(session);
+        String taskId = JsonPath.read(claim, "$.task.task_id");
+        String attemptId = JsonPath.read(claim, "$.task.attempt_id");
+        String lease = JsonPath.read(claim, "$.task.lease_token");
+        int start = ((Number) JsonPath.read(claim, "$.task.start")).intValue();
+        long seed = ((Number) JsonPath.read(claim, "$.task.seed")).longValue();
+        long mid = TileMath.hashChain(start, start + 4, seed);
+        long early = TileMath.hashChain(start, start + 2, seed);
+        postCheckpoint(session, taskId, attemptId, lease, start + 4, mid).andExpect(status().isOk());
+        postCheckpoint(session, taskId, attemptId, lease, start + 2, early)
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.detail").value("stale checkpoint cannot overwrite newer progress"));
+        postCheckpoint(session, taskId, attemptId, lease, start + 4, mid).andExpect(status().isOk());
+    }
+
+    @Test
+    void monteCarloCheckpointRestoresOnTheNextClaim() throws Exception {
+        String[] session = open("Pi");
+        mockMvc.perform(post("/api/sessions/" + session[0] + "/jobs")
+                        .header("X-Master-Token", session[1])
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"name\":\"pi\",\"kind\":\"monte_carlo_pi\",\"total_units\":1000,\"chunk_size\":1000}"))
+                .andExpect(status().isOk());
+        String claim = claim(session);
+        String taskId = JsonPath.read(claim, "$.task.task_id");
+        String attemptId = JsonPath.read(claim, "$.task.attempt_id");
+        String lease = JsonPath.read(claim, "$.task.lease_token");
+        int start = ((Number) JsonPath.read(claim, "$.task.start")).intValue();
+        long seed = ((Number) JsonPath.read(claim, "$.task.seed")).longValue();
+        long hits = TileMath.monteCarloHits(start, start + 200, seed);
+        postCheckpoint(session, taskId, attemptId, lease, start + 200, hits).andExpect(status().isOk());
+        mockMvc.perform(post("/api/tasks/" + taskId + "/release")
+                        .header("X-Worker-Id", session[2])
+                        .header("X-Worker-Token", session[3])
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"attempt_id\":\"" + attemptId + "\",\"lease_token\":\"" + lease + "\"}"))
+                .andExpect(status().isOk());
+        String again = claim(session);
+        org.junit.jupiter.api.Assertions.assertEquals(start + 200, ((Number) JsonPath.read(again, "$.task.checkpoint_step")).intValue());
+        org.junit.jupiter.api.Assertions.assertEquals(hits, ((Number) JsonPath.read(again, "$.task.checkpoint_sum")).longValue());
+    }
+
+    @Test
     void mandelbrotRowCheckpointIsCheckedAndTheTileRestarts() throws Exception {
         String[] session = open("Tiles");
         mockMvc.perform(post("/api/sessions/" + session[0] + "/jobs")

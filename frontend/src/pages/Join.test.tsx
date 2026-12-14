@@ -9,13 +9,38 @@ vi.mock("../socket", () => ({
 }));
 
 vi.mock("../offline", () => ({
-  drainResults: vi.fn(async () => 0),
+  drainResults: vi.fn(async () => ({ sent: 0, failed: 0, remaining: 0 })),
   pendingResultCount: vi.fn(async () => 0),
   queueResult: vi.fn(async () => undefined),
   saveCheckpoint: vi.fn(async () => undefined),
   loadCheckpoint: vi.fn(async () => null),
   clearCheckpoint: vi.fn(async () => undefined),
+  clearActiveWork: vi.fn(async () => undefined),
+  saveActiveWork: vi.fn(async () => undefined),
   syncCheckpoint: vi.fn(async () => "none"),
+  getRecoverySnapshot: vi.fn(async () => ({
+    available: false,
+    task: null,
+    jobName: "",
+    lastCheckpointAt: null,
+    completedUnits: 0,
+    pendingResults: 0,
+    localChunks: 0,
+    message: "",
+  })),
+  getSyncStats: vi.fn(async () => ({
+    workerId: "worker-1",
+    pending: 0,
+    synced: 0,
+    failed: 0,
+    lastSyncAt: null,
+    lastError: null,
+  })),
+  discardLocalWork: vi.fn(async () => undefined),
+  recordLocalChunk: vi.fn(async () => undefined),
+  tryAcquireWorkLock: vi.fn(async () => true),
+  refreshWorkLock: vi.fn(() => undefined),
+  releaseWorkLock: vi.fn(() => undefined),
 }));
 
 vi.mock("../api", async () => {

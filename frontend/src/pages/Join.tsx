@@ -11,7 +11,25 @@ import {
 } from "../contributor";
 import { assessDevice, readDevice, type DeviceInfo } from "../device";
 import { formatMs, shortId } from "../format";
-import { clearCheckpoint, drainResults, loadCheckpoint, queueResult, saveCheckpoint, syncCheckpoint } from "../offline";
+import {
+  clearActiveWork,
+  clearCheckpoint,
+  discardLocalWork,
+  drainResults,
+  getRecoverySnapshot,
+  getSyncStats,
+  loadCheckpoint,
+  queueResult,
+  refreshWorkLock,
+  releaseWorkLock,
+  recordLocalChunk,
+  saveActiveWork,
+  saveCheckpoint,
+  syncCheckpoint,
+  tryAcquireWorkLock,
+  type RecoverySnapshot,
+  type SyncStats,
+} from "../offline";
 import {
   Cancelled,
   runHashChain,
@@ -68,6 +86,7 @@ export function Join({ sessionId: routeSessionId, token }: { sessionId: string; 
   const [heartbeatReady, setHeartbeatReady] = useState(false);
   const [heartbeatFailed, setHeartbeatFailed] = useState(false);
   const [syncing, setSyncing] = useState(false);
+  const [syncFailed, setSyncFailed] = useState(false);
   const [online, setOnline] = useState(() => (typeof navigator === "undefined" ? true : navigator.onLine));
   const [current, setCurrent] = useState<ClaimedTask | null>(null);
   const [fraction, setFraction] = useState(0);
@@ -76,7 +95,11 @@ export function Join({ sessionId: routeSessionId, token }: { sessionId: string; 
   const [completed, setCompleted] = useState(0);
   const [offers, setOffers] = useState<Offer[]>([]);
   const [history, setHistory] = useState<WorkItem[]>([]);
+  const [recovery, setRecovery] = useState<RecoverySnapshot | null>(null);
+  const [syncStats, setSyncStats] = useState<SyncStats | null>(null);
   const contributingRef = useRef(false);
+  const tabIdRef = useRef(`tab-${Math.random().toString(36).slice(2, 10)}`);
+  const holdRecoveryRef = useRef(false);
   const credsRef = useRef(creds);
   credsRef.current = creds;
   const accountRef = useRef(account);
@@ -85,7 +108,14 @@ export function Join({ sessionId: routeSessionId, token }: { sessionId: string; 
   tokenRef.current = token;
   const onlineRef = useRef(online);
   onlineRef.current = online;
-  const ctrl = useRef<{ pause: () => Promise<void>; resume: () => Promise<void>; leave: () => Promise<void> } | null>(null);
+  const ctrl = useRef<{
+    pause: () => Promise<void>;
+    resume: () => Promise<void>;
+    leave: () => Promise<void>;
+    resumeRecovery: () => Promise<void>;
+    synchronizeNow: () => Promise<void>;
+    discardRecovery: () => Promise<void>;
+  } | null>(null);
   const humanDone = useRef<(() => void) | null>(null);
   const rotations = useRef(0);
 
@@ -288,13 +318,24 @@ export function Join({ sessionId: routeSessionId, token }: { sessionId: string; 
       return true;
     };
 
+    const refreshSyncUi = async () => {
+      const stats = await getSyncStats(active.workerId);
+      if (alive) setSyncStats(stats);
+    };
+
     const synchronise = async () => {
       if (!alive) return 0;
       setSyncing(true);
+      setSyncFailed(false);
       try {
-        const sent = await drainResults();
+        const outcome = await drainResults({ workerId: active.workerId });
         await syncCheckpoint(active.workerId, active.workerToken);
-        return sent;
+        await refreshSyncUi();
+        if (alive && outcome.failed > 0 && outcome.remaining > 0) setSyncFailed(true);
+        return outcome.sent;
+      } catch {
+        if (alive) setSyncFailed(true);
+        return 0;
       } finally {
         if (alive) setSyncing(false);
       }
@@ -334,11 +375,28 @@ export function Join({ sessionId: routeSessionId, token }: { sessionId: string; 
         await api.pause(active.workerId, active.workerToken);
         throw new Error("Stopped. This page only runs built-in automatic workloads and record review.");
       }
+      const locked = await tryAcquireWorkLock(active.workerId, tabIdRef.current);
+      if (!locked) {
+        push("Another tab is already running this worker's task. This tab will not execute in parallel.");
+        return;
+      }
+      refreshWorkLock(active.workerId, tabIdRef.current);
       state.held.push(task);
       await saveCheckpoint(active.workerId, task);
+      await saveActiveWork({
+        workerId: active.workerId,
+        task,
+        jobName: task.kind,
+        savedAt: new Date().toISOString(),
+        completedUnits: Math.max(0, (task.checkpoint_step ?? task.start) - task.start),
+        nextUnit: task.checkpoint_step ?? task.start,
+        localChunks: 0,
+        lastCheckpointAt: task.checkpoint_step != null ? new Date().toISOString() : null,
+      });
       if (alive) {
         setCurrent(task);
         setFraction(task.checkpoint_step ? Math.min(1, (task.checkpoint_step - task.start) / Math.max(1, task.end - task.start)) : 0);
+        setRecovery(null);
       }
       if (human) {
         push(`Opened human-assisted task ${shortId(task.task_id)}. Edit and submit in the workspace.`);
@@ -379,9 +437,14 @@ export function Join({ sessionId: routeSessionId, token }: { sessionId: string; 
           const next = { ...task, checkpoint_step: step, checkpoint_sum: sum };
           task.checkpoint_step = step;
           task.checkpoint_sum = sum;
-          void saveCheckpoint(active.workerId, next);
-          if (!onlineRef.current) return;
-          void api.checkpoint(task, active.workerId, active.workerToken, step, sum).catch(() => undefined);
+          void saveCheckpoint(active.workerId, next).then(() => recordLocalChunk(active.workerId));
+          if (!onlineRef.current) {
+            if (alive) setHeartbeatFailed(true);
+            return;
+          }
+          void api.checkpoint(task, active.workerId, active.workerToken, step, sum).catch((caught: unknown) => {
+            if (caught instanceof ApiError && caught.status === 0 && alive) setHeartbeatFailed(true);
+          });
         };
         const resume = resumeFrom(task);
         const handle =
@@ -435,7 +498,9 @@ export function Join({ sessionId: routeSessionId, token }: { sessionId: string; 
               token: active.workerToken,
               value: result.value,
               elapsedMs: result.elapsed_ms,
+              pixels: result.pixels,
             });
+            await refreshSyncUi();
             push("Saved a finished result on this device. It will be sent when the connection returns.");
             finished = true;
             return;
@@ -465,6 +530,8 @@ export function Join({ sessionId: routeSessionId, token }: { sessionId: string; 
         if (finished && state.held.length === 0) {
           clearTask(active.workerId);
           await clearCheckpoint(active.workerId);
+          await clearActiveWork(active.workerId);
+          releaseWorkLock(active.workerId, tabIdRef.current);
           if (alive) setCurrent(null);
         }
       }
@@ -483,6 +550,7 @@ export function Join({ sessionId: routeSessionId, token }: { sessionId: string; 
       const prefsNow = loadWorkerPrefs();
       if (
         !alive ||
+        holdRecoveryRef.current ||
         !canClaimWork({
           online: onlineRef.current,
           paused: state.paused,
@@ -581,7 +649,15 @@ export function Join({ sessionId: routeSessionId, token }: { sessionId: string; 
             clearTask(active.workerId);
           }
         }
-        if (savedTask) {
+        const snapshot = await getRecoverySnapshot(active.workerId);
+        await refreshSyncUi();
+        if (snapshot.available) {
+          holdRecoveryRef.current = true;
+          if (alive) {
+            setRecovery(snapshot);
+            push(snapshot.message);
+          }
+        } else if (savedTask && onlineRef.current) {
           state.inflight += 1;
           try {
             await execute(savedTask);
@@ -652,10 +728,14 @@ export function Join({ sessionId: routeSessionId, token }: { sessionId: string; 
         await api.pause(active.workerId, active.workerToken);
         clearTask(active.workerId);
         await clearCheckpoint(active.workerId);
+        await clearActiveWork(active.workerId);
+        releaseWorkLock(active.workerId, tabIdRef.current);
         if (!alive) return;
         setParticipation("paused");
         setWorkerStatus("paused");
         setCurrent(null);
+        setRecovery(null);
+        holdRecoveryRef.current = false;
         push("Paused computing.");
       },
       resume: async () => {
@@ -674,8 +754,44 @@ export function Join({ sessionId: routeSessionId, token }: { sessionId: string; 
         await api.leave(active.workerId, active.workerToken);
         clearTask(active.workerId);
         await clearCheckpoint(active.workerId);
+        await clearActiveWork(active.workerId);
+        releaseWorkLock(active.workerId, tabIdRef.current);
         clearWorker(active.sessionId);
         window.location.assign("/account");
+      },
+      resumeRecovery: async () => {
+        holdRecoveryRef.current = false;
+        const snapshot = await getRecoverySnapshot(active.workerId);
+        if (alive) setRecovery(null);
+        const task = snapshot.task ?? (await loadCheckpoint(active.workerId));
+        if (task) {
+          state.inflight += 1;
+          try {
+            await execute(task);
+          } finally {
+            state.inflight -= 1;
+          }
+        }
+        void synchronise();
+        void pump();
+      },
+      synchronizeNow: async () => {
+        const sent = await synchronise();
+        if (alive && sent > 0) push(`Sent ${sent} result${sent === 1 ? "" : "s"} saved while offline.`);
+        const snapshot = await getRecoverySnapshot(active.workerId);
+        if (alive) {
+          setRecovery(snapshot.available ? snapshot : null);
+          if (!snapshot.available) holdRecoveryRef.current = false;
+        }
+      },
+      discardRecovery: async () => {
+        await discardLocalWork(active.workerId);
+        holdRecoveryRef.current = false;
+        if (alive) {
+          setRecovery(null);
+          setSyncStats(await getSyncStats(active.workerId));
+          push("Discarded local unsynced progress. Server-confirmed results were kept.");
+        }
       },
     };
 
@@ -687,6 +803,7 @@ export function Join({ sessionId: routeSessionId, token }: { sessionId: string; 
       window.clearTimeout(timer);
       window.clearInterval(poll);
       window.removeEventListener("online", onOnline);
+      releaseWorkLock(active.workerId, tabIdRef.current);
       disconnect();
       ctrl.current = null;
     };
@@ -765,7 +882,8 @@ export function Join({ sessionId: routeSessionId, token }: { sessionId: string; 
     const connection = connectionState({
       online,
       syncing,
-      hasTask: current != null,
+      syncFailed,
+      hasTask: current != null || Boolean(recovery?.available),
       workerStatus,
       socket: socketState,
       heartbeatReady,
@@ -796,6 +914,8 @@ export function Join({ sessionId: routeSessionId, token }: { sessionId: string; 
         creds={creds}
         offers={offers}
         history={history}
+        recovery={recovery}
+        syncStats={syncStats}
         onOffer={(action, jobId) => changeOffer(action, jobId)}
         onHumanSubmit={async (task, text, notes) => {
           const started = Date.now();
@@ -831,6 +951,17 @@ export function Join({ sessionId: routeSessionId, token }: { sessionId: string; 
         onLeave={() => {
           if (window.confirm("Leave this session? You will stop computing. Opening this invitation again will ask you to join before you can participate.")) {
             void ctrl.current?.leave();
+          }
+        }}
+        onResumeRecovery={() => void ctrl.current?.resumeRecovery()}
+        onSynchronize={() => void ctrl.current?.synchronizeNow()}
+        onDiscardLocal={() => {
+          if (
+            window.confirm(
+              "Discard locally saved unsynced progress? Server-confirmed results stay. This cannot be undone on this device.",
+            )
+          ) {
+            void ctrl.current?.discardRecovery();
           }
         }}
       />

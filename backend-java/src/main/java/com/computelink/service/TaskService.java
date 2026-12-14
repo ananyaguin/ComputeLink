@@ -609,6 +609,16 @@ public class TaskService {
             throw new ResponseStatusException(HttpStatus.CONFLICT, checkpointMismatch(job.getKind()));
         }
         TaskCheckpoint previous = checkpoints.findFirstByTask_IdOrderByCreatedAtDesc(task.getId()).orElse(null);
+        if (previous != null && request.step() < previous.getStep()) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "stale checkpoint cannot overwrite newer progress");
+        }
+        if (previous != null
+                && request.step() == previous.getStep()
+                && previous.getSumValue() == expected
+                && request.attemptId().equals(previous.getAttemptId())) {
+            // Idempotent replay of the same portable state.
+            return;
+        }
         TaskCheckpoint stored = new TaskCheckpoint();
         stored.setId(kit.newId());
         stored.setTask(task);
@@ -1216,7 +1226,9 @@ public class TaskService {
     }
 
     private SavedCheckpoint checkpoint(Task task, Job job) {
-        if (!"sum_squares".equals(job.getKind()) && !"hash_chain".equals(job.getKind())) {
+        if (!"sum_squares".equals(job.getKind())
+                && !"hash_chain".equals(job.getKind())
+                && !"monte_carlo_pi".equals(job.getKind())) {
             return SavedCheckpoint.NONE;
         }
         TaskCheckpoint saved = checkpoints.findFirstByTask_IdOrderByCreatedAtDesc(task.getId()).orElse(null);

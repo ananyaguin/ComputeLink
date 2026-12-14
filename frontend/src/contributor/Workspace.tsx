@@ -3,7 +3,7 @@ import { api } from "../api";
 import { CLOSED_PAGE, headlineLabel, type Headline } from "../contributor";
 import { formatMs, shortId } from "../format";
 import type { DeviceInfo } from "../device";
-import { pendingResultCount } from "../offline";
+import { pendingResultCount, type RecoverySnapshot, type SyncStats } from "../offline";
 import { sessionLabel } from "../status";
 import type { WorkerCreds } from "../storage";
 import type {
@@ -63,6 +63,8 @@ export function ContributorWorkspace(props: {
   creds: WorkerCreds;
   offers: Offer[];
   history: WorkItem[];
+  recovery: RecoverySnapshot | null;
+  syncStats: SyncStats | null;
   onOffer: (action: "accept" | "start" | "stop", jobId: string) => void | Promise<void>;
   onHumanSubmit: (task: ClaimedTask, text: string, notes: string) => Promise<void>;
   onLogout: () => void;
@@ -70,6 +72,9 @@ export function ContributorWorkspace(props: {
   onPause: () => void;
   onResume: () => void;
   onLeave: () => void;
+  onResumeRecovery: () => void;
+  onSynchronize: () => void;
+  onDiscardLocal: () => void;
 }) {
   const [tab, setTab] = useState<Tab>("overview");
   const [summary, setSummary] = useState<ContributorSummary | null>(null);
@@ -222,6 +227,57 @@ export function ContributorWorkspace(props: {
           <p role="alert" className="mb-4 rounded-xl border border-bad/40 bg-card px-3 py-2 text-sm text-bad">
             {props.error}
           </p>
+        ) : null}
+
+        {props.recovery?.available ? (
+          <section
+            data-testid="recovery-banner"
+            className="mb-4 rounded-2xl border border-warn/40 bg-card/90 p-4 space-y-3"
+          >
+            <h2 className="text-sm font-semibold">Offline recovery</h2>
+            <p className="text-sm">{props.recovery.message}</p>
+            <dl className="grid gap-2 text-sm sm:grid-cols-2">
+              <div>
+                <dt className="text-xs text-muted">Job</dt>
+                <dd>{props.recovery.jobName || "—"}</dd>
+              </div>
+              <div>
+                <dt className="text-xs text-muted">Task</dt>
+                <dd className="break-all">{props.recovery.task?.task_id ?? "—"}</dd>
+              </div>
+              <div>
+                <dt className="text-xs text-muted">Last saved checkpoint</dt>
+                <dd>
+                  {props.recovery.lastCheckpointAt
+                    ? new Date(props.recovery.lastCheckpointAt).toLocaleString()
+                    : props.recovery.task?.checkpoint_step != null
+                      ? `Unit ${props.recovery.task.checkpoint_step}`
+                      : "None yet"}
+                </dd>
+              </div>
+              <div>
+                <dt className="text-xs text-muted">Locally completed chunks</dt>
+                <dd>{props.recovery.localChunks}</dd>
+              </div>
+              <div>
+                <dt className="text-xs text-muted">Completed units</dt>
+                <dd>{props.recovery.completedUnits}</dd>
+              </div>
+              <div>
+                <dt className="text-xs text-muted">Pending result uploads</dt>
+                <dd>{props.recovery.pendingResults}</dd>
+              </div>
+            </dl>
+            <div className="flex flex-wrap gap-2">
+              <Button onClick={props.onResumeRecovery}>Resume</Button>
+              <Button tone="ghost" onClick={props.onSynchronize}>
+                Synchronize
+              </Button>
+              <Button tone="warn" onClick={props.onDiscardLocal}>
+                Discard
+              </Button>
+            </div>
+          </section>
         ) : null}
 
         {tab === "overview" ? (
@@ -392,6 +448,73 @@ export function ContributorWorkspace(props: {
 
         {tab === "workspace" ? (
           <div className="space-y-4">
+            <section className="rounded-2xl border border-line bg-card/90 p-4 space-y-3" data-testid="offline-sync-panel">
+              <h2 className="text-sm font-semibold">Offline progress &amp; synchronization</h2>
+              <dl className="grid gap-2 text-sm sm:grid-cols-2">
+                <div>
+                  <dt className="text-xs text-muted">Current job</dt>
+                  <dd>{props.current?.kind ?? props.recovery?.jobName ?? "None"}</dd>
+                </div>
+                <div>
+                  <dt className="text-xs text-muted">Current task</dt>
+                  <dd className="break-all">{props.current?.task_id ?? props.recovery?.task?.task_id ?? "None"}</dd>
+                </div>
+                <div>
+                  <dt className="text-xs text-muted">Last saved checkpoint</dt>
+                  <dd>
+                    {props.current?.checkpoint_step != null
+                      ? `Unit ${props.current.checkpoint_step}`
+                      : props.recovery?.lastCheckpointAt
+                        ? new Date(props.recovery.lastCheckpointAt).toLocaleString()
+                        : "None"}
+                  </dd>
+                </div>
+                <div>
+                  <dt className="text-xs text-muted">Locally completed chunks</dt>
+                  <dd>{props.recovery?.localChunks ?? props.syncStats?.pending ?? 0}</dd>
+                </div>
+                <div>
+                  <dt className="text-xs text-muted">Pending result uploads</dt>
+                  <dd>{props.syncStats?.pending ?? pendingOffline}</dd>
+                </div>
+                <div>
+                  <dt className="text-xs text-muted">Successfully synchronized</dt>
+                  <dd>{props.syncStats?.synced ?? 0}</dd>
+                </div>
+                <div>
+                  <dt className="text-xs text-muted">Failed synchronization</dt>
+                  <dd>{props.syncStats?.failed ?? 0}</dd>
+                </div>
+                <div>
+                  <dt className="text-xs text-muted">Last synchronization</dt>
+                  <dd>
+                    {props.syncStats?.lastSyncAt
+                      ? new Date(props.syncStats.lastSyncAt).toLocaleString()
+                      : "Never"}
+                  </dd>
+                </div>
+                <div>
+                  <dt className="text-xs text-muted">Recovery available</dt>
+                  <dd>{props.recovery?.available ? "Yes" : "No"}</dd>
+                </div>
+              </dl>
+              <p className="text-xs text-muted">
+                Local progress is not server-confirmed until Java accepts the upload. Closing the browser stops computing; only IndexedDB-persisted checkpoints and queued results survive.
+              </p>
+              <div className="flex flex-wrap gap-2">
+                <Button tone="ghost" onClick={props.onSynchronize}>
+                  Synchronize
+                </Button>
+                {props.recovery?.available ? (
+                  <>
+                    <Button onClick={props.onResumeRecovery}>Resume</Button>
+                    <Button tone="warn" onClick={props.onDiscardLocal}>
+                      Discard
+                    </Button>
+                  </>
+                ) : null}
+              </div>
+            </section>
             {!props.current ? (
               <section className="rounded-2xl border border-line bg-card/90 p-4 space-y-3">
                 <h2 className="text-sm font-semibold">Active Workplace</h2>
