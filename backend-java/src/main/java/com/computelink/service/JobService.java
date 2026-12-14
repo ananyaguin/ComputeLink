@@ -2,13 +2,16 @@ package com.computelink.service;
 
 import com.computelink.compute.TileMath;
 import com.computelink.domain.Job;
+import com.computelink.domain.Project;
 import com.computelink.domain.Session;
 import com.computelink.domain.Settings;
 import com.computelink.domain.Task;
 import com.computelink.dto.Wire;
 import com.computelink.repository.JobRepository;
+import com.computelink.repository.ProjectRepository;
 import com.computelink.repository.TaskRepository;
 import com.computelink.repository.TaskResultRepository;
+import com.computelink.workload.Workloads;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.time.LocalDateTime;
@@ -32,6 +35,7 @@ public class JobService {
 
     private final CoordinatorKit kit;
     private final JobRepository jobs;
+    private final ProjectRepository projects;
     private final TaskRepository tasks;
     private final TaskResultRepository results;
     private final ObjectMapper json;
@@ -39,12 +43,14 @@ public class JobService {
     public JobService(
             CoordinatorKit kit,
             JobRepository jobs,
+            ProjectRepository projects,
             TaskRepository tasks,
             TaskResultRepository results,
             ObjectMapper json
     ) {
         this.kit = kit;
         this.jobs = jobs;
+        this.projects = projects;
         this.tasks = tasks;
         this.results = results;
         this.json = json;
@@ -57,6 +63,9 @@ public class JobService {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "session is stopped");
         }
         String kind = request.kind() == null || request.kind().isBlank() ? "hash_chain" : request.kind();
+        if (Workloads.find(kind) != null && Workloads.requireExecutable(kind) == null) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, Workloads.ADAPTER_MISSING);
+        }
         if (!KINDS.contains(kind)) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "unsupported job kind");
         }
@@ -140,7 +149,15 @@ public class JobService {
                 counts.getOrDefault(Task.FAILED, 0),
                 kit.iso(job.getCreatedAt()),
                 kit.iso(job.getCompletedAt()),
-                readObject(job.getAssembledJson())
+                readObject(job.getAssembledJson()),
+                job.getProject() == null ? null : job.getProject().getId(),
+                job.getProject() == null ? null : job.getProject().getName(),
+                job.getCategory(),
+                job.getSummary(),
+                job.isPublished(),
+                job.isPaused(),
+                job.getWorkloadVersion(),
+                readMap(job.getRequirementsJson())
         );
     }
 
@@ -178,6 +195,7 @@ public class JobService {
         job.setSeed(request.maxIter());
         job.setParamsJson(write(params));
         job.setCreatedAt(now);
+        describe(job, request);
         jobs.save(job);
         for (int index = 0; index < count; index++) {
             tasks.save(pending(job, index, index + 1, now));
@@ -227,6 +245,7 @@ public class JobService {
         job.setChunkSize(request.chunkSize());
         job.setSeed("hash_chain".equals(kind) ? kit.randomSeed() : 0);
         job.setCreatedAt(now);
+        describe(job, request);
         jobs.save(job);
         for (int[] range : ranges) {
             tasks.save(pending(job, range[0], range[1], now));
@@ -245,6 +264,121 @@ public class JobService {
         task.setEndUnit(end);
         task.setCreatedAt(now);
         return task;
+    }
+
+    @Transactional
+    public List<Wire.ProjectView> projects(String sessionId, String masterToken) {
+        kit.requireMaster(sessionId, masterToken);
+        return projects.findBySession_IdOrderByCreatedAtAsc(sessionId).stream()
+                .map(project -> new Wire.ProjectView(
+                        project.getId(),
+                        sessionId,
+                        project.getName(),
+                        project.getDescription(),
+                        kit.iso(project.getCreatedAt())
+                ))
+                .toList();
+    }
+
+    @Transactional
+    public Wire.ProjectView createProject(String sessionId, String masterToken, String name, String description) {
+        Session session = kit.requireMaster(sessionId, masterToken);
+        if (projects.countBySession_Id(session.getId()) >= 40) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "session project limit reached");
+        }
+        Project project = new Project();
+        project.setId(kit.newId());
+        project.setSession(session);
+        project.setName(kit.cleanName(name, "Project", 80));
+        project.setDescription(description == null ? "" : description.trim().substring(0, Math.min(500, description.trim().length())));
+        project.setCreatedAt(kit.now());
+        projects.save(project);
+        kit.log(session, "project.created", "Project " + project.getName() + " created");
+        return new Wire.ProjectView(project.getId(), sessionId, project.getName(), project.getDescription(), kit.iso(project.getCreatedAt()));
+    }
+
+    @Transactional
+    public Wire.JobView publish(String jobId, String masterToken) {
+        Job job = requireJob(jobId);
+        kit.requireMaster(job.getSession().getId(), masterToken);
+        if (Job.CANCELLED.equals(job.getStatus()) || Job.COMPLETED.equals(job.getStatus())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "this job cannot be started");
+        }
+        if (Workloads.requireExecutable(job.getKind()) == null) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, Workloads.ADAPTER_MISSING);
+        }
+        job.setPublished(true);
+        job.setPaused(false);
+        if (Job.DRAFT.equals(job.getStatus())) {
+            job.setStatus(Job.QUEUED);
+        }
+        kit.log(job.getSession(), "job.published", "Job " + job.getName() + " is available to contributors");
+        kit.publish(job.getSession().getId(), "jobs");
+        return view(job);
+    }
+
+    @Transactional
+    public Wire.JobView pause(String jobId, String masterToken) {
+        Job job = requireJob(jobId);
+        kit.requireMaster(job.getSession().getId(), masterToken);
+        job.setPaused(true);
+        kit.log(job.getSession(), "job.paused", "Job " + job.getName() + " paused");
+        kit.publish(job.getSession().getId(), "jobs");
+        return view(job);
+    }
+
+    @Transactional
+    public Wire.JobView resumeJob(String jobId, String masterToken) {
+        Job job = requireJob(jobId);
+        kit.requireMaster(job.getSession().getId(), masterToken);
+        if (Job.CANCELLED.equals(job.getStatus())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "this job is cancelled");
+        }
+        job.setPaused(false);
+        kit.log(job.getSession(), "job.resumed", "Job " + job.getName() + " resumed");
+        kit.publish(job.getSession().getId(), "jobs");
+        return view(job);
+    }
+
+    @Transactional
+    public Wire.JobView cancel(String jobId, String masterToken) {
+        Job job = requireJob(jobId);
+        kit.requireMaster(job.getSession().getId(), masterToken);
+        job.setStatus(Job.CANCELLED);
+        job.setPublished(false);
+        job.setPaused(true);
+        kit.log(job.getSession(), "job.cancelled", "Job " + job.getName() + " cancelled");
+        kit.publish(job.getSession().getId(), "jobs");
+        return view(job);
+    }
+
+    private void describe(Job job, Wire.JobRequest request) {
+        Workloads.Spec spec = Workloads.requireExecutable(job.getKind());
+        boolean publish = request.publish() == null || request.publish();
+        job.setCategory(spec.category());
+        job.setSummary(request.summary() == null ? "" : request.summary().trim());
+        job.setPublished(publish);
+        job.setPaused(false);
+        job.setWorkloadVersion(spec.version());
+        if (!publish) {
+            job.setStatus(Job.DRAFT);
+        }
+        Map<String, Object> requirements = new LinkedHashMap<>();
+        requirements.put("min_cores", request.minCores() == null ? spec.minCores() : request.minCores());
+        if (request.minMemoryGb() != null) {
+            requirements.put("min_memory_gb", request.minMemoryGb());
+        }
+        requirements.put("gpu", Boolean.TRUE.equals(request.requiresGpu()) || spec.gpu());
+        requirements.put("estimate", "Logical processors and device memory are browser reports. They are not CPU utilisation or installed RAM.");
+        job.setRequirementsJson(write(requirements));
+        if (request.projectId() != null && !request.projectId().isBlank()) {
+            Project project = projects.findById(request.projectId())
+                    .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "project not found"));
+            if (!project.getSession().getId().equals(job.getSession().getId())) {
+                throw new ResponseStatusException(HttpStatus.FORBIDDEN, "project is in another session");
+            }
+            job.setProject(project);
+        }
     }
 
     private Job requireJob(String jobId) {

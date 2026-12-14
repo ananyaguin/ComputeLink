@@ -15,10 +15,12 @@ import org.hibernate.type.SqlTypes;
 @Table(name = "jobs")
 public class Job {
 
+    public static final String DRAFT = "draft";
     public static final String QUEUED = "queued";
     public static final String RUNNING = "running";
     public static final String COMPLETED = "completed";
     public static final String NEEDS_ATTENTION = "needs_attention";
+    public static final String CANCELLED = "cancelled";
 
     @Id
     @Column(nullable = false, length = 32)
@@ -46,6 +48,29 @@ public class Job {
     // Unsigned 32-bit. A Java int cannot hold every hash-chain seed.
     @Column(nullable = false)
     private long seed;
+
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "project_id")
+    private Project project;
+
+    @Column(nullable = false, length = 40)
+    private String category = "mathematical";
+
+    @Column(nullable = false, length = 500)
+    private String summary = "";
+
+    @Column(nullable = false)
+    private boolean published = true;
+
+    @Column(nullable = false)
+    private boolean paused;
+
+    @Column(name = "workload_version", nullable = false, length = 16)
+    private String workloadVersion = "1";
+
+    @JdbcTypeCode(SqlTypes.LONGVARCHAR)
+    @Column(name = "requirements_json")
+    private String requirementsJson;
 
     @JdbcTypeCode(SqlTypes.LONGVARCHAR)
     @Column(name = "params_json")
@@ -158,5 +183,61 @@ public class Job {
 
     public void setCompletedAt(LocalDateTime completedAt) {
         this.completedAt = completedAt;
+    }
+
+    public Project getProject() {
+        return project;
+    }
+
+    public void setProject(Project project) {
+        this.project = project;
+    }
+
+    public String getCategory() {
+        return category;
+    }
+
+    public void setCategory(String category) {
+        this.category = category;
+    }
+
+    public String getSummary() {
+        return summary;
+    }
+
+    public void setSummary(String summary) {
+        this.summary = summary;
+    }
+
+    public boolean isPublished() {
+        return published;
+    }
+
+    public void setPublished(boolean published) {
+        this.published = published;
+    }
+
+    public boolean isPaused() {
+        return paused;
+    }
+
+    public void setPaused(boolean paused) {
+        this.paused = paused;
+    }
+
+    public String getWorkloadVersion() {
+        return workloadVersion;
+    }
+
+    public void setWorkloadVersion(String workloadVersion) {
+        this.workloadVersion = workloadVersion;
+    }
+
+    public String getRequirementsJson() {
+        return requirementsJson;
+    }
+
+    public void setRequirementsJson(String requirementsJson) {
+        this.requirementsJson = requirementsJson;
     }
 }

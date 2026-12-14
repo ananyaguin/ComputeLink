@@ -58,6 +58,12 @@ vi.mock("../api", async () => {
       })),
       capabilities: vi.fn(async () => ({})),
       claim: vi.fn(async () => ({ task: null })),
+      invitationOffers: vi.fn(async () => []),
+      sessionOffers: vi.fn(async () => []),
+      acceptJob: vi.fn(async () => ({})),
+      startJob: vi.fn(async () => ({})),
+      stopJob: vi.fn(async () => ({})),
+      workHistory: vi.fn(async () => []),
       me: vi.fn(async () => ({ id: "user-1", email: "ada@example.com", display_name: "Ada" })),
       membership: vi.fn(async () => ({
         session_id: "abc123def456abc123def456abc123de",
@@ -108,7 +114,8 @@ describe("Join invitation", () => {
   it("keeps register and join in separate forms and hides the long explanation", async () => {
     await openInvitation();
     expect(screen.queryByText("long consent paragraph")).toBeNull();
-    expect(screen.getByText(/Your browser performs the assigned work locally/)).toBeTruthy();
+    expect(screen.getByText(/Joining does not start computation/)).toBeTruthy();
+    expect(screen.getByText(/The owner has not published a job/)).toBeTruthy();
     const forms = document.querySelectorAll("form");
     expect(forms).toHaveLength(2);
     expect(forms[0].parentElement).toBe(forms[1].parentElement);
@@ -380,6 +387,62 @@ describe("Returning contributor", () => {
     expect(details?.open).toBe(true);
     expect(screen.getByText("Logical processors")).toBeTruthy();
     expect(screen.getByText(/not CPU utilisation/)).toBeTruthy();
+  });
+
+  it("shows published jobs and does not claim until the contributor starts", async () => {
+    storeAccount();
+    storeWorker();
+    activeMembership();
+    vi.mocked(api.heartbeat).mockResolvedValue({
+      heartbeat_interval_s: 60,
+      session_status: "active",
+      status: "online",
+      max_inflight: 1,
+      completed_tasks: 0,
+      ok: true,
+      missed_heartbeats: 0,
+      server_time: "2026-01-01T00:00:00Z",
+    });
+    const offer = {
+      job_id: "job-1",
+      project_name: "Study",
+      job_name: "Range scan",
+      category: "mathematical",
+      category_label: "Mathematical",
+      kind: "hash_chain",
+      explanation: "Fold a checksum.",
+      purpose: "Confirm the range.",
+      calculates: "A checksum.",
+      input_note: "A numeric range.",
+      output_note: "One number.",
+      privacy: "No private file.",
+      requirements_note: "Browser reports only.",
+      checkpoint_note: "This range can resume.",
+      min_cores: 1,
+      min_memory_gb: null,
+      gpu: false,
+      eligible: true,
+      eligibility: "This browser meets the published requirements.",
+      accepted: false,
+      contributing: false,
+      contribution_limit: 1,
+      task_count: 2,
+      completed_tasks: 0,
+      status: "queued",
+    };
+    vi.mocked(api.invitationOffers).mockResolvedValue([offer]);
+    vi.mocked(api.sessionOffers).mockResolvedValue([offer]);
+    vi.mocked(api.acceptJob).mockResolvedValue({ ...offer, accepted: true });
+    vi.mocked(api.startJob).mockResolvedValue({ ...offer, accepted: true, contributing: true });
+    render(<Join sessionId="" token="invite-token" />);
+    expect(await screen.findByText("Range scan")).toBeTruthy();
+    expect(screen.queryByText("No computational work is available in this session yet. The owner has not published a job for contributors.")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Accept work" }));
+    expect(await screen.findByRole("button", { name: "Start contributing" })).toBeTruthy();
+    expect(api.claim).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Start contributing" }));
+    await vi.waitFor(() => expect(api.startJob).toHaveBeenCalled());
+    await vi.waitFor(() => expect(api.claim).toHaveBeenCalled(), { timeout: 4000 });
   });
 
   it("shows a temporary disconnect without offering join", async () => {

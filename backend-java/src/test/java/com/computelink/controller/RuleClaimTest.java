@@ -66,6 +66,7 @@ class RuleClaimTest {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"name\":\"ranges\",\"kind\":\"hash_chain\",\"total_units\":3,\"chunk_size\":1}"))
                 .andExpect(status().isOk());
+        GrantSupport.startAll(mockMvc, sessionId, workerId, workerToken);
         mockMvc.perform(post("/api/sessions/" + sessionId + "/tasks/claim")
                         .header("X-Worker-Id", workerId)
                         .header("X-Worker-Token", workerToken))

@@ -25,10 +25,12 @@ const workerLabels: Record<WorkerStatus, string> = {
 };
 
 const jobLabels: Record<JobStatus, string> = {
+  draft: "Draft",
   queued: "Queued",
   running: "Running",
   completed: "Completed",
   needs_attention: "Needs attention",
+  cancelled: "Cancelled",
 };
 
 export function taskLabel(status: TaskStatus): string {
@@ -78,10 +80,12 @@ export function workerLabel(status: WorkerStatus): string {
 
 export function jobLabel(status: JobStatus): string {
   switch (status) {
+    case "draft":
     case "queued":
     case "running":
     case "completed":
     case "needs_attention":
+    case "cancelled":
       return jobLabels[status];
     default: {
       const unexpected: never = status;

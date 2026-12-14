@@ -61,6 +61,8 @@ class ClaimRaceTest {
             ));
             String[] first = join(sessionId, joinToken, "Ada");
             String[] second = join(sessionId, joinToken, "Bea");
+            post("/api/sessions/" + sessionId + "/contribution", workerHeaders(first), Map.of());
+            post("/api/sessions/" + sessionId + "/contribution", workerHeaders(second), Map.of());
 
             CountDownLatch ready = new CountDownLatch(2);
             CountDownLatch go = new CountDownLatch(1);
@@ -177,6 +179,13 @@ class ClaimRaceTest {
         ).getBody();
     }
 
+    private static HttpHeaders workerHeaders(String[] worker) {
+        HttpHeaders headers = new HttpHeaders();
+        headers.set("X-Worker-Id", worker[0]);
+        headers.set("X-Worker-Token", worker[1]);
+        return headers;
+    }
+
     private static HttpHeaders masterHeaders(String token) {
         HttpHeaders headers = new HttpHeaders();
         headers.set("X-Master-Token", token);
@@ -207,8 +216,14 @@ class ClaimRaceTest {
                 JOIN workers w ON w.id = wt.worker_id
                 WHERE w.session_id = ?
                 """, sessionId);
+        jdbc.update("""
+                DELETE g FROM job_grants g
+                JOIN jobs j ON j.id = g.job_id
+                WHERE j.session_id = ?
+                """, sessionId);
         jdbc.update("DELETE FROM workers WHERE session_id = ?", sessionId);
         jdbc.update("DELETE FROM jobs WHERE session_id = ?", sessionId);
+        jdbc.update("DELETE FROM projects WHERE session_id = ?", sessionId);
         jdbc.update("DELETE FROM event_logs WHERE session_id = ?", sessionId);
         jdbc.update("DELETE FROM sessions WHERE id = ?", sessionId);
     }

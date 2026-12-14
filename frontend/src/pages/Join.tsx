@@ -31,7 +31,7 @@ import {
   type Account,
   type WorkerCreds,
 } from "../storage";
-import type { ClaimedTask, JoinInfo, JoinResult, Membership, SessionStatus, WorkerStatus } from "../types";
+import type { ClaimedTask, JoinInfo, JoinResult, Membership, Offer, SessionStatus, WorkItem, WorkerStatus } from "../types";
 import { AccountForm } from "./AccountForm";
 import { Button, Field, Mark, inputClass } from "../ui";
 
@@ -66,6 +66,9 @@ export function Join({ sessionId: routeSessionId, token }: { sessionId: string; 
   const [fraction, setFraction] = useState(0);
   const [benchmarkMs, setBenchmarkMs] = useState<number | null>(null);
   const [completed, setCompleted] = useState(0);
+  const [offers, setOffers] = useState<Offer[]>([]);
+  const [history, setHistory] = useState<WorkItem[]>([]);
+  const contributingRef = useRef(false);
   const credsRef = useRef(creds);
   credsRef.current = creds;
   const accountRef = useRef(account);
@@ -118,6 +121,21 @@ export function Join({ sessionId: routeSessionId, token }: { sessionId: string; 
       alive = false;
     };
   }, [routeSessionId, token]);
+
+  useEffect(() => {
+    if (!token) return;
+    let alive = true;
+    void api.invitationOffers(token, account?.token).then((rows) => {
+      if (!alive) return;
+      setOffers(rows);
+      contributingRef.current = rows.some((row) => row.contributing && row.eligible);
+    }).catch(() => {
+      if (alive) setOffers([]);
+    });
+    return () => {
+      alive = false;
+    };
+  }, [token, account?.token, creds?.workerId]);
 
   useEffect(() => {
     if (!info || !token) return;
@@ -380,9 +398,12 @@ export function Join({ sessionId: routeSessionId, token }: { sessionId: string; 
         const engine = "engine" in result && result.engine === "webgpu" ? " WebGPU matched the CPU sum." : "";
         push(
           ack.valid
-            ? `Finished ${shortId(task.task_id)} in ${formatMs(result.elapsed_ms)}.${engine}`
+            ? `Finished ${shortId(task.task_id)} in ${formatMs(result.elapsed_ms)}. Java accepted the result.${engine}`
             : `Result rejected: ${ack.reason}`,
         );
+        void api.workHistory(active.workerId, active.workerToken).then((rows) => {
+          if (alive) setHistory(rows);
+        }).catch(() => undefined);
       } catch (caught) {
         if (caught instanceof ApiError && (caught.status === 409 || caught.status === 401)) finished = true;
         throw caught;
@@ -417,6 +438,7 @@ export function Join({ sessionId: routeSessionId, token }: { sessionId: string; 
           sessionActive: state.sessionStatus === "active",
           benchmarking: state.benchmarking,
           atCapacity: state.inflight >= state.maxInflight,
+          authorized: contributingRef.current,
         })
       ) {
         return;
@@ -452,6 +474,14 @@ export function Join({ sessionId: routeSessionId, token }: { sessionId: string; 
         if (alive && sent > 0) push(`Sent ${sent} result${sent === 1 ? "" : "s"} saved while offline.`);
       });
       try {
+        if (account?.token) {
+          const rows = await api.sessionOffers(active.sessionId, account.token);
+          if (!alive) return;
+          setOffers(rows);
+          contributingRef.current = rows.some((row) => row.contributing && row.eligible);
+        }
+        const past = await api.workHistory(active.workerId, active.workerToken);
+        if (alive) setHistory(past);
         await beat();
         if (!alive) return;
         if (!active.benchmarkDone) {
@@ -598,6 +628,26 @@ export function Join({ sessionId: routeSessionId, token }: { sessionId: string; 
     };
   }, [account?.token, creds?.workerId, creds?.workerToken]);
 
+  async function changeOffer(action: "accept" | "start" | "stop", jobId: string) {
+    if (!account) return;
+    setError("");
+    try {
+      const next =
+        action === "accept"
+          ? await api.acceptJob(sessionId, jobId, account.token)
+          : action === "start"
+            ? await api.startJob(sessionId, jobId, account.token)
+            : await api.stopJob(sessionId, jobId, account.token);
+      setOffers((rows) => {
+        const updated = rows.map((row) => (row.job_id === jobId ? next : row));
+        contributingRef.current = updated.some((row) => row.contributing && row.eligible);
+        return updated;
+      });
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Could not update this job.");
+    }
+  }
+
   async function join() {
     if (!account) {
       setError("Create an account or log in before joining.");
@@ -679,6 +729,9 @@ export function Join({ sessionId: routeSessionId, token }: { sessionId: string; 
           benchmarkMs={benchmarkMs}
           device={device}
           creds={creds}
+          offers={offers}
+          history={history}
+          onOffer={(action, jobId) => void changeOffer(action, jobId)}
           onLogout={() => {
             const userToken = account.token;
             void api.logout(userToken).finally(() => {
@@ -729,8 +782,9 @@ export function Join({ sessionId: routeSessionId, token }: { sessionId: string; 
             <p className="mt-1 text-sm text-muted">Session is {info.status}.</p>
           </div>
           <p className="text-sm leading-6 text-muted">
-            Join this session to help process supported computing tasks using your browser. Your browser performs the assigned work locally. You can pause or leave at any time.
+            Join this session to see the jobs and choose one. Joining does not start computation.
           </p>
+          <OfferList offers={offers} mode="read" onOffer={() => undefined} />
           <DeviceHints />
           {account ? (
             <p className="text-sm">Signed in as {account.displayName} · {account.email}</p>
@@ -814,6 +868,9 @@ function ContributorDashboard({
   benchmarkMs,
   device,
   creds,
+  offers,
+  history,
+  onOffer,
   onLogout,
   onPrefs,
   onPause,
@@ -838,6 +895,9 @@ function ContributorDashboard({
   benchmarkMs: number | null;
   device: DeviceInfo;
   creds: WorkerCreds;
+  offers: Offer[];
+  history: WorkItem[];
+  onOffer: (action: "accept" | "start" | "stop", jobId: string) => void;
   onLogout: () => void;
   onPrefs: (next: { gpu: boolean; background: boolean }) => void;
   onPause: () => void;
@@ -867,22 +927,40 @@ function ContributorDashboard({
         </p>
       </section>
 
+      <OfferList offers={offers} mode="act" onOffer={onOffer} />
+
       <section className="min-w-0 rounded-2xl border border-line bg-card/90 p-4 sm:p-5">
-        <h3 className="text-sm font-semibold">Current work</h3>
+        <h3 className="text-sm font-semibold">My current work</h3>
         {current ? (
-          <>
-            <p className="mt-2 text-base break-words">{taskTitle(current)}</p>
-            <div className="mt-3 h-2 overflow-hidden rounded-full bg-ink" role="progressbar" aria-valuenow={percent} aria-valuemin={0} aria-valuemax={100}>
-              <div className="h-full rounded-full bg-accent" style={{ width: `${percent}%` }} />
-            </div>
-            <p className="mt-2 text-sm text-muted">{checkpointNote(current)}</p>
-          </>
+          <CurrentWork current={current} fraction={fraction} percent={percent} offer={offers.find((row) => row.job_id === current.job_id) ?? null} />
         ) : (
-          <p className="mt-2 text-base text-muted">{participation === "paused" ? "Computing is paused." : "Waiting for work."}</p>
+          <p className="mt-2 text-base text-muted">
+            {participation === "paused" ? "Computing is paused. No new tasks will be claimed." : "Waiting for work."}
+          </p>
         )}
         <p className="mt-3 text-sm leading-6 text-muted">
-          {online ? "This browser can receive new tasks while it is open." : "Offline. New tasks stay with the coordinator. Work already assigned can keep a local checkpoint."} {CLOSED_PAGE}
+          {online
+            ? "New tasks are claimed only after you accept a job and press Start contributing."
+            : "Offline. New tasks stay with the coordinator. Work already assigned can keep a local checkpoint."}{" "}
+          {CLOSED_PAGE}
         </p>
+      </section>
+
+      <section className="min-w-0 rounded-2xl border border-line bg-card/90 p-4 sm:p-5">
+        <h3 className="text-sm font-semibold">Work history</h3>
+        {history.length === 0 ? (
+          <p className="mt-2 text-sm text-muted">No assigned tasks yet.</p>
+        ) : (
+          <ul className="mt-3 space-y-2">
+            {history.map((item) => (
+              <li key={`${item.task_id}-${item.attempt_number}`} className="min-w-0 text-sm leading-6">
+                <span className="font-medium">{workLabel(item.status, item.attempt_number)}</span>
+                <span className="text-muted"> · {item.job_name} · {item.kind === "mandelbrot" ? `tile ${item.start}` : `${item.start.toLocaleString()}–${item.end.toLocaleString()}`}</span>
+                <span className="block text-muted">Attempt {item.attempt_number}{item.result_valid == null ? "" : item.result_valid ? " · Java verified" : " · Java rejected"}</span>
+              </li>
+            ))}
+          </ul>
+        )}
       </section>
 
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
@@ -910,7 +988,7 @@ function ContributorDashboard({
               checked={prefs.background}
               onChange={(event) => onPrefs({ ...prefs, background: event.target.checked })}
             />
-            <span>Keep claiming tasks while this tab is in the background</span>
+            <span>Keep claiming tasks for jobs you already started, even when this tab is in the background. This does not accept a job.</span>
           </label>
         </div>
         <div className="mt-4 flex flex-col gap-2 sm:flex-row">
@@ -968,6 +1046,134 @@ function ContributorDashboard({
       </details>
     </div>
   );
+}
+
+const EMPTY_JOBS = "No computational work is available in this session yet. The owner has not published a job for contributors.";
+
+function OfferList({
+  offers,
+  mode,
+  onOffer,
+}: {
+  offers: Offer[];
+  mode: "read" | "act";
+  onOffer: (action: "accept" | "start" | "stop", jobId: string) => void;
+}) {
+  if (offers.length === 0) {
+    return <p className="text-sm leading-6 text-muted">{EMPTY_JOBS}</p>;
+  }
+  return (
+    <div className="grid gap-3">
+      {offers.map((offer) => (
+        <section key={offer.job_id} className="min-w-0 rounded-2xl border border-line bg-card/90 p-4 sm:p-5">
+          <p className="text-sm text-muted">{offer.project_name} · {offer.category_label}</p>
+          <h3 className="mt-1 text-lg font-semibold break-words">{offer.job_name}</h3>
+          <p className="mt-2 text-sm leading-6">{offer.explanation}</p>
+          <dl className="mt-3 grid gap-2 text-sm leading-6">
+            <div><dt className="text-muted">Why this runs</dt><dd>{offer.purpose}</dd></div>
+            <div><dt className="text-muted">What this browser calculates</dt><dd>{offer.calculates}</dd></div>
+            <div><dt className="text-muted">What arrives on this device</dt><dd>{offer.input_note}</dd></div>
+            <div><dt className="text-muted">What it sends back</dt><dd>{offer.output_note}</dd></div>
+            <div><dt className="text-muted">Privacy</dt><dd>{offer.privacy}</dd></div>
+            <div>
+              <dt className="text-muted">Resources requested</dt>
+              <dd>
+                {offer.min_cores} logical processors reported by the browser
+                {offer.min_memory_gb == null ? "" : `, about ${offer.min_memory_gb} GB device memory`}
+                {offer.gpu ? ", GPU" : ", CPU"}. {offer.requirements_note}
+              </dd>
+            </div>
+            <div><dt className="text-muted">This device</dt><dd>{offer.eligibility}</dd></div>
+            <div><dt className="text-muted">Checkpoints</dt><dd>{offer.checkpoint_note}</dd></div>
+            <div>
+              <dt className="text-muted">Your task limit</dt>
+              <dd>{offer.contribution_limit > 0 ? `${offer.contribution_limit} at a time` : "The session default"}</dd>
+            </div>
+          </dl>
+          {mode === "act" ? (
+            <div className="mt-3 flex flex-wrap gap-2">
+              {!offer.accepted ? (
+                <Button onClick={() => onOffer("accept", offer.job_id)}>Accept work</Button>
+              ) : !offer.contributing ? (
+                <Button disabled={!offer.eligible} onClick={() => onOffer("start", offer.job_id)}>
+                  Start contributing
+                </Button>
+              ) : (
+                <Button tone="ghost" onClick={() => onOffer("stop", offer.job_id)}>
+                  Stop accepting new tasks
+                </Button>
+              )}
+            </div>
+          ) : (
+            <p className="mt-3 text-sm text-muted">Join this session, then accept the job and press Start contributing.</p>
+          )}
+        </section>
+      ))}
+    </div>
+  );
+}
+
+function CurrentWork({
+  current,
+  fraction,
+  percent,
+  offer,
+}: {
+  current: ClaimedTask;
+  fraction: number;
+  percent: number;
+  offer: Offer | null;
+}) {
+  const span = Math.max(1, current.end - current.start);
+  const done = Math.min(span, Math.max(0, Math.round(fraction * span)));
+  const measurable = current.kind === "hash_chain" || current.kind === "sum_squares";
+  return (
+    <dl className="mt-3 grid gap-2 text-sm leading-6">
+      <div><dt className="text-muted">Project and job</dt><dd className="break-words">{offer ? `${offer.project_name} · ${offer.job_name}` : current.job_id}</dd></div>
+      <div><dt className="text-muted">Category</dt><dd>{offer?.category_label ?? current.kind}</dd></div>
+      <div><dt className="text-muted">Task</dt><dd className="break-all">{current.task_id}</dd></div>
+      <div><dt className="text-muted">Job</dt><dd className="break-all">{current.job_id}</dd></div>
+      <div><dt className="text-muted">Assigned portion</dt><dd>{taskTitle(current)}</dd></div>
+      <div><dt className="text-muted">Attempt</dt><dd>{current.attempt_number}</dd></div>
+      <div><dt className="text-muted">Lease until</dt><dd>{current.lease_expires_at}</dd></div>
+      {measurable ? (
+        <div>
+          <dt className="text-muted">Progress from the running task</dt>
+          <dd>
+            {done.toLocaleString()} of {span.toLocaleString()} units · {percent}% · {(span - done).toLocaleString()} remaining
+          </dd>
+        </div>
+      ) : (
+        <div>
+          <dt className="text-muted">Execution state</dt>
+          <dd>{fraction > 0 ? `Tile renderer reported ${percent}%.` : "Tile assigned. The renderer has not reported progress yet. An interrupted tile restarts."}</dd>
+        </div>
+      )}
+      {measurable && fraction > 0 ? (
+        <div className="h-2 overflow-hidden rounded-full bg-ink" role="progressbar" aria-valuenow={percent} aria-valuemin={0} aria-valuemax={100}>
+          <div className="h-full rounded-full bg-accent" style={{ width: `${percent}%` }} />
+        </div>
+      ) : null}
+      <div><dt className="text-muted">Checkpoint</dt><dd>{checkpointNote(current)}</dd></div>
+    </dl>
+  );
+}
+
+function workLabel(status: string, attempt: number): string {
+  switch (status) {
+    case "assigned":
+      return attempt > 1 ? "Reassigned" : "Assigned";
+    case "running":
+      return "Running";
+    case "completed":
+      return "Verified";
+    case "rejected":
+      return "Failed";
+    case "expired":
+      return "Reassigned";
+    default:
+      return status;
+  }
 }
 
 function sessionNote(status: SessionStatus): string {

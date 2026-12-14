@@ -29,6 +29,14 @@ public class TaskController {
         return tasks.list(sessionId, masterToken);
     }
 
+    @GetMapping("/api/workers/{workerId}/work")
+    public List<Wire.WorkItem> history(
+            @PathVariable String workerId,
+            @RequestHeader(value = "X-Worker-Token", required = false) String workerToken
+    ) {
+        return tasks.history(workerId, workerToken);
+    }
+
     @PostMapping("/api/sessions/{sessionId}/tasks/claim")
     public Wire.ClaimView claim(
             @PathVariable String sessionId,

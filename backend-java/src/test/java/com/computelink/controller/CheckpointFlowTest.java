@@ -117,6 +117,7 @@ class CheckpointFlowTest {
     }
 
     private String claim(String[] session) throws Exception {
+        GrantSupport.startAll(mockMvc, session[0], session[2], session[3]);
         return mockMvc.perform(post("/api/sessions/" + session[0] + "/tasks/claim")
                         .header("X-Worker-Id", session[2])
                         .header("X-Worker-Token", session[3]))

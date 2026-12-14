@@ -56,7 +56,13 @@ public final class Wire {
             @Min(16) @Max(200) Integer maxIter,
             @Min(1) @Max(500) Integer tiles,
             @Min(1) @Max(16) Integer zoom,
-            @Size(max = 16) String quality
+            @Size(max = 16) String quality,
+            Boolean publish,
+            @Size(max = 32) String projectId,
+            @Size(max = 500) String summary,
+            @Min(1) @Max(256) Integer minCores,
+            @DecimalMin("0") @DecimalMax("512") Double minMemoryGb,
+            Boolean requiresGpu
     ) {
     }
 
@@ -171,7 +177,15 @@ public final class Wire {
             int failedTasks,
             String createdAt,
             String completedAt,
-            Object assembled
+            Object assembled,
+            String projectId,
+            String projectName,
+            String category,
+            String summary,
+            boolean published,
+            boolean paused,
+            String workloadVersion,
+            Map<String, Object> requirements
     ) {
     }
 
@@ -305,6 +319,69 @@ public final class Wire {
             String workerId,
             String consentedAt,
             String removedAt
+    ) {
+    }
+
+    public record ProjectView(String id, String sessionId, String name, String description, String createdAt) {
+    }
+
+    public record WorkloadView(
+            String id,
+            String version,
+            String category,
+            String categoryLabel,
+            String name,
+            String description,
+            boolean executable,
+            boolean checkpoint,
+            boolean gpu,
+            int minCores,
+            List<String> fields,
+            String unavailableReason
+    ) {
+    }
+
+    public record OfferView(
+            String jobId,
+            String projectName,
+            String jobName,
+            String category,
+            String categoryLabel,
+            String kind,
+            String explanation,
+            String purpose,
+            String calculates,
+            String inputNote,
+            String outputNote,
+            String privacy,
+            String requirementsNote,
+            String checkpointNote,
+            int minCores,
+            Double minMemoryGb,
+            boolean gpu,
+            boolean eligible,
+            String eligibility,
+            boolean accepted,
+            boolean contributing,
+            int contributionLimit,
+            int taskCount,
+            int completedTasks,
+            String status
+    ) {
+    }
+
+    public record WorkItem(
+            String taskId,
+            String jobId,
+            String jobName,
+            String kind,
+            String status,
+            int start,
+            int end,
+            int attemptNumber,
+            String startedAt,
+            String finishedAt,
+            Boolean resultValid
     ) {
     }
 

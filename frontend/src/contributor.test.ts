@@ -49,8 +49,11 @@ describe("contributor restoration", () => {
       sessionActive: true,
       benchmarking: false,
       atCapacity: false,
+      authorized: true,
     };
     expect(canClaimWork(ready)).toBe(true);
+    expect(canClaimWork({ ...ready, authorized: false })).toBe(false);
+    expect(canClaimWork({ ...ready, authorized: false, hidden: true, allowBackground: true })).toBe(false);
     expect(canClaimWork({ ...ready, online: false })).toBe(false);
     expect(canClaimWork({ ...ready, paused: true })).toBe(false);
     expect(canClaimWork({ ...ready, sessionActive: false })).toBe(false);

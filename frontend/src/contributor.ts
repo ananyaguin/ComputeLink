@@ -156,6 +156,7 @@ export function canClaimWork(input: {
   sessionActive: boolean;
   benchmarking: boolean;
   atCapacity: boolean;
+  authorized: boolean;
 }): boolean {
   return (
     input.online &&
@@ -163,6 +164,7 @@ export function canClaimWork(input: {
     input.sessionActive &&
     !input.benchmarking &&
     !input.atCapacity &&
+    input.authorized &&
     (!input.hidden || input.allowBackground)
   );
 }

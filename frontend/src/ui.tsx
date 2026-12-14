@@ -19,6 +19,9 @@ const tones: Record<string, string> = {
   offline: "bg-bad/10 text-bad",
   stopped: "bg-white/10 text-muted",
   left: "bg-white/10 text-muted",
+  draft: "bg-white/10 text-muted",
+  cancelled: "bg-white/10 text-muted",
+  paused_job: "bg-warn/15 text-warn",
 };
 
 export type IconName =

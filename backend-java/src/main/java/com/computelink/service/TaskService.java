@@ -22,6 +22,7 @@ import com.computelink.repository.TaskRepository;
 import com.computelink.repository.TaskResultRepository;
 import com.computelink.repository.WorkerRepository;
 import com.computelink.repository.WorkerTelemetryRepository;
+import com.computelink.workload.Workloads;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.time.LocalDateTime;
@@ -242,19 +243,34 @@ public class TaskService {
             }
         }
         Task task = null;
-        for (int pass = 0; pass < 5 && task == null; pass++) {
+        List<String> blocked = new ArrayList<>();
+        blocked.add("none");
+        for (int pass = 0; pass < 8 && task == null; pass++) {
             List<String> next = switch (order) {
-                case "smallest" -> tasks.lockSmallestClaimableId(session.getId());
-                case "largest" -> tasks.lockLargestClaimableId(session.getId());
-                default -> tasks.lockNextClaimableId(session.getId());
+                case "smallest" -> tasks.lockSmallestClaimableId(session.getId(), worker.getId(), blocked);
+                case "largest" -> tasks.lockLargestClaimableId(session.getId(), worker.getId(), blocked);
+                default -> tasks.lockNextClaimableId(session.getId(), worker.getId(), blocked);
             };
             if (next.isEmpty()) {
                 break;
             }
             Task candidate = tasks.lockById(next.get(0)).orElse(null);
-            if (candidate != null && (Task.PENDING.equals(candidate.getStatus()) || Task.REQUEUED.equals(candidate.getStatus()))) {
-                task = candidate;
+            if (candidate == null || (!Task.PENDING.equals(candidate.getStatus()) && !Task.REQUEUED.equals(candidate.getStatus()))) {
+                continue;
             }
+            String reason = Workloads.ineligible(
+                    Workloads.find(candidate.getJob().getKind()),
+                    worker.getHardwareConcurrency(),
+                    worker.getDeviceMemoryGb(),
+                    worker.isGpuAvailable(),
+                    readMap(candidate.getJob().getRequirementsJson())
+            );
+            if (reason != null) {
+                blocked.add(candidate.getJob().getId());
+                kit.log(session, "task.skipped", worker.getDisplayName() + " is not eligible: " + reason);
+                continue;
+            }
+            task = candidate;
         }
         if (task == null) {
             kit.publish(session.getId(), "workers");
@@ -274,6 +290,38 @@ public class TaskService {
         kit.publish(session.getId(), "tasks");
         log.info("claim session={} task={} ms={}", session.getId(), task.getId().substring(0, 8), (System.nanoTime() - started) / 1_000_000);
         return new Wire.ClaimView(payload(task, attempt, job));
+    }
+
+    @Transactional(readOnly = true)
+    public List<Wire.WorkItem> history(String workerId, String token) {
+        Worker worker = workers.findById(workerId == null ? "" : workerId).orElse(null);
+        if (worker == null || !kit.tokenOk(worker.getWorkerTokenHash(), token)) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "invalid worker token");
+        }
+        return attempts.findByWorker_IdOrderByStartedAtDesc(worker.getId(), PageRequest.of(0, 20)).stream()
+                .map(attempt -> {
+                    Task task = attempt.getTask();
+                    Job job = task.getJob();
+                    Boolean valid = switch (attempt.getStatus()) {
+                        case TaskAttempt.COMPLETED -> Boolean.TRUE;
+                        case TaskAttempt.REJECTED -> Boolean.FALSE;
+                        default -> null;
+                    };
+                    return new Wire.WorkItem(
+                            task.getId(),
+                            job.getId(),
+                            job.getName(),
+                            job.getKind(),
+                            attempt.getStatus(),
+                            task.getStartUnit(),
+                            task.getEndUnit(),
+                            attempt.getAttemptNumber(),
+                            kit.iso(attempt.getStartedAt()),
+                            kit.iso(attempt.getFinishedAt()),
+                            valid
+                    );
+                })
+                .toList();
     }
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
@@ -345,7 +393,7 @@ public class TaskService {
                 }
             }
         } else {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "unsupported job kind");
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, Workloads.find(job.getKind()) == null ? "unsupported job kind" : Workloads.ADAPTER_MISSING);
         }
         TaskResult stored = new TaskResult();
         stored.setId(kit.newId());

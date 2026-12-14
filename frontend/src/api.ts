@@ -9,6 +9,8 @@ import type {
   ImageTile,
   Job,
   JoinInfo,
+  Offer,
+  ProjectInfo,
   JoinResult,
   MemberSession,
   Membership,
@@ -18,6 +20,8 @@ import type {
   Session,
   Settings,
   Task,
+  WorkItem,
+  WorkloadInfo,
   Worker,
 } from "./types";
 
@@ -191,6 +195,35 @@ export const api = {
     request<Job[]>(`/api/sessions/${sessionId}/jobs`, master(token)),
   createJob: (sessionId: string, token: string, body: Record<string, unknown>) =>
     request<Job>(`/api/sessions/${sessionId}/jobs`, { method: "POST", ...master(token), body }),
+  workloads: () => request<WorkloadInfo[]>("/api/workloads"),
+  projects: (sessionId: string, token: string) =>
+    request<ProjectInfo[]>(`/api/sessions/${sessionId}/projects`, master(token)),
+  createProject: (sessionId: string, token: string, name: string, description: string) =>
+    request<ProjectInfo>(`/api/sessions/${sessionId}/projects`, {
+      method: "POST",
+      ...master(token),
+      body: { name, description },
+    }),
+  publishJob: (jobId: string, token: string) =>
+    request<Job>(`/api/jobs/${jobId}/publish`, { method: "POST", ...master(token) }),
+  pauseJob: (jobId: string, token: string) =>
+    request<Job>(`/api/jobs/${jobId}/pause`, { method: "POST", ...master(token) }),
+  resumeJob: (jobId: string, token: string) =>
+    request<Job>(`/api/jobs/${jobId}/resume`, { method: "POST", ...master(token) }),
+  cancelJob: (jobId: string, token: string) =>
+    request<Job>(`/api/jobs/${jobId}/cancel`, { method: "POST", ...master(token) }),
+  invitationOffers: (token: string, userToken?: string) =>
+    request<Offer[]>(`/api/invitations/${encodeURIComponent(token)}/offers`, { userToken }),
+  sessionOffers: (sessionId: string, userToken: string) =>
+    request<Offer[]>(`/api/sessions/${sessionId}/offers`, { userToken }),
+  acceptJob: (sessionId: string, jobId: string, userToken: string) =>
+    request<Offer>(`/api/sessions/${sessionId}/jobs/${jobId}/accept`, { method: "POST", userToken }),
+  startJob: (sessionId: string, jobId: string, userToken: string) =>
+    request<Offer>(`/api/sessions/${sessionId}/jobs/${jobId}/start`, { method: "POST", userToken }),
+  stopJob: (sessionId: string, jobId: string, userToken: string) =>
+    request<Offer>(`/api/sessions/${sessionId}/jobs/${jobId}/stop`, { method: "POST", userToken }),
+  workHistory: (workerId: string, token: string) =>
+    request<WorkItem[]>(`/api/workers/${workerId}/work`, { token, tokenHeader: "X-Worker-Token" }),
   jobTiles: (jobId: string, token: string) => request<ImageTile[]>(`/api/jobs/${jobId}/tiles`, master(token)),
   testDisconnect: (sessionId: string, token: string, workerId: string) =>
     request<{ ok: boolean; worker_id: string; status: string }>(`/api/sessions/${sessionId}/test-disconnect`, {

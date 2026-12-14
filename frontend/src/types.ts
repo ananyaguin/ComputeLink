@@ -8,7 +8,7 @@ export type TaskStatus =
 
 export type SessionStatus = "created" | "active" | "paused" | "completed" | "stopped";
 export type WorkerStatus = "online" | "paused" | "offline" | "left";
-export type JobStatus = "queued" | "running" | "completed" | "needs_attention";
+export type JobStatus = "draft" | "queued" | "running" | "completed" | "needs_attention" | "cancelled";
 
 export type Session = {
   id: string;
@@ -89,6 +89,14 @@ export type Job = {
   created_at: string;
   completed_at: string | null;
   assembled: Assembled | null;
+  project_id?: string | null;
+  project_name?: string | null;
+  category?: string;
+  summary?: string;
+  published?: boolean;
+  paused?: boolean;
+  workload_version?: string;
+  requirements?: { min_cores?: number; min_memory_gb?: number; gpu?: boolean; estimate?: string } | null;
 };
 
 export type Attempt = {
@@ -261,6 +269,71 @@ export type ResultAck = {
   status: string;
   task_id: string;
   reason: string;
+};
+
+export type Offer = {
+  job_id: string;
+  project_name: string;
+  job_name: string;
+  category: string;
+  category_label: string;
+  kind: string;
+  explanation: string;
+  purpose: string;
+  calculates: string;
+  input_note: string;
+  output_note: string;
+  privacy: string;
+  requirements_note: string;
+  checkpoint_note: string;
+  min_cores: number;
+  min_memory_gb: number | null;
+  gpu: boolean;
+  eligible: boolean;
+  eligibility: string;
+  accepted: boolean;
+  contributing: boolean;
+  contribution_limit: number;
+  task_count: number;
+  completed_tasks: number;
+  status: string;
+};
+
+export type WorkItem = {
+  task_id: string;
+  job_id: string;
+  job_name: string;
+  kind: string;
+  status: string;
+  start: number;
+  end: number;
+  attempt_number: number;
+  started_at: string;
+  finished_at: string | null;
+  result_valid: boolean | null;
+};
+
+export type WorkloadInfo = {
+  id: string;
+  version: string;
+  category: string;
+  category_label: string;
+  name: string;
+  description: string;
+  executable: boolean;
+  checkpoint: boolean;
+  gpu: boolean;
+  min_cores: number;
+  fields: string[];
+  unavailable_reason: string;
+};
+
+export type ProjectInfo = {
+  id: string;
+  session_id: string;
+  name: string;
+  description: string;
+  created_at: string;
 };
 
 export type RecoverAck = {

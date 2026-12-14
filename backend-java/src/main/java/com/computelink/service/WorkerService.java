@@ -412,6 +412,10 @@ public class WorkerService {
         return worker;
     }
 
+    public Session requireInvitation(String token) {
+        return openInvitation(token);
+    }
+
     private Session openInvitation(String token) {
         Session session = kit.findInvitation(token).orElseThrow(() ->
                 new ResponseStatusException(HttpStatus.NOT_FOUND, "This invitation does not exist or has been revoked."));

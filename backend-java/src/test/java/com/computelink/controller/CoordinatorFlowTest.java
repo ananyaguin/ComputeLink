@@ -378,6 +378,7 @@ class CoordinatorFlowTest {
     }
 
     private String claim(String sessionId, String[] worker) throws Exception {
+        GrantSupport.startAll(mockMvc, sessionId, worker[0], worker[1]);
         return mockMvc.perform(post("/api/sessions/" + sessionId + "/tasks/claim")
                         .header("X-Worker-Id", worker[0])
                         .header("X-Worker-Token", worker[1]))

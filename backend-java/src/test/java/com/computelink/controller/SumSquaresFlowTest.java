@@ -52,6 +52,7 @@ class SumSquaresFlowTest {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"name\":\"squares\",\"kind\":\"sum_squares\",\"total_units\":6,\"chunk_size\":6}"))
                 .andExpect(status().isOk());
+        GrantSupport.startAll(mockMvc, sessionId, workerId, workerToken);
         String claim = mockMvc.perform(post("/api/sessions/" + sessionId + "/tasks/claim")
                         .header("X-Worker-Id", workerId)
                         .header("X-Worker-Token", workerToken))

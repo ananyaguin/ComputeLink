@@ -4,13 +4,19 @@ import { FractalCanvas } from "../fractal";
 import { ago, formatMs, shortId } from "../format";
 import { runLocalBaseline } from "../runTask";
 import { Button, Card, Empty, Field, Pill, inputClass } from "../ui";
-import type { ImageTile } from "../types";
+import type { ImageTile, ProjectInfo, WorkloadInfo } from "../types";
 import type { PanelProps } from "./props";
 
 type Kind = "mandelbrot" | "hash_chain" | "sum_squares";
 type Quality = "draft" | "standard" | "fine";
 
 const qualityIters: Record<Quality, number> = { draft: 40, standard: 80, fine: 160 };
+
+function statusLine(rows: { status: string; attempt_number: number }[]): string {
+  const count = (status: string) => rows.filter((task) => task.status === status).length;
+  const retried = rows.filter((task) => task.attempt_number > 1).length;
+  return `Queued ${count("PENDING") + count("REQUEUED")} · Assigned ${count("ASSIGNED")} · Running ${count("RUNNING")} · Verified ${count("COMPLETED")} · Failed ${count("FAILED")} · Retried ${retried}`;
+}
 
 function kindLabel(kind: string): string {
   switch (kind) {
@@ -40,6 +46,39 @@ export function Jobs({ data, now, masterToken, reload, reportError }: PanelProps
   const [total, setTotal] = useState(200_000);
   const [chunk, setChunk] = useState(100_000);
   const [pending, setPending] = useState(false);
+  const [workloads, setWorkloads] = useState<WorkloadInfo[]>([]);
+  const [projects, setProjects] = useState<ProjectInfo[]>([]);
+  const [projectId, setProjectId] = useState("");
+  const [projectName, setProjectName] = useState("");
+  const [summary, setSummary] = useState("");
+  const [category, setCategory] = useState("mathematical");
+  const [minCores, setMinCores] = useState(1);
+
+  useEffect(() => {
+    let alive = true;
+    void api.workloads().then((rows) => {
+      if (alive) setWorkloads(rows);
+    }).catch(() => undefined);
+    void api.projects(data.session.id, masterToken).then((rows) => {
+      if (!alive) return;
+      setProjects(rows);
+      setProjectId((current) => current || rows[0]?.id || "");
+    }).catch(() => undefined);
+    return () => {
+      alive = false;
+    };
+  }, [data.session.id, masterToken, data.jobs.length]);
+
+  const selected = workloads.filter((item) => item.category === category);
+  const executable = selected.filter((item) => item.executable);
+  const blocked = selected.find((item) => !item.executable);
+
+  async function addProject() {
+    const created = await api.createProject(data.session.id, masterToken, projectName, "");
+    setProjects((rows) => [...rows, created]);
+    setProjectId(created.id);
+    setProjectName("");
+  }
 
   function pickQuality(next: Quality) {
     setQuality(next);
@@ -50,10 +89,17 @@ export function Jobs({ data, now, masterToken, reload, reportError }: PanelProps
     event.preventDefault();
     setPending(true);
     try {
+      const shared = {
+        name,
+        kind,
+        project_id: projectId || null,
+        summary,
+        publish: false,
+        min_cores: minCores,
+      };
       if (kind === "mandelbrot") {
         await api.createJob(data.session.id, masterToken, {
-          name,
-          kind,
+          ...shared,
           width,
           height,
           max_iter: maxIter,
@@ -63,8 +109,7 @@ export function Jobs({ data, now, masterToken, reload, reportError }: PanelProps
         });
       } else if (kind === "hash_chain" || kind === "sum_squares") {
         await api.createJob(data.session.id, masterToken, {
-          name,
-          kind,
+          ...shared,
           total_units: total,
           chunk_size: chunk,
         });
@@ -126,15 +171,56 @@ export function Jobs({ data, now, masterToken, reload, reportError }: PanelProps
   return (
     <div className="space-y-4">
       <div className="flex items-center justify-between gap-3">
-        <p className="text-sm text-muted">Workers claim tasks only after the session is active.</p>
+        <p className="text-sm text-muted">Save a job, then start it. Contributors claim tasks only after they accept that job and press Start contributing.</p>
         <Button onClick={() => setOpen(true)} disabled={data.session.status === "stopped"}>
-          Create Job
+          Add Job
         </Button>
       </div>
       {open ? (
-        <Card title="New job">
+        <Card title="Add job">
           <form className="grid gap-3 md:grid-cols-2" onSubmit={(event) => void create(event)}>
-            <Field label="Job type">
+            <Field label="Project">
+              <select className={inputClass} value={projectId} onChange={(event) => setProjectId(event.target.value)}>
+                <option value="">No project yet</option>
+                {projects.map((project) => (
+                  <option key={project.id} value={project.id}>{project.name}</option>
+                ))}
+              </select>
+            </Field>
+            <Field label="New project name">
+              <div className="flex gap-2">
+                <input className={inputClass} value={projectName} maxLength={80} onChange={(event) => setProjectName(event.target.value)} />
+                <Button type="button" tone="ghost" disabled={!projectName.trim()} onClick={() => void addProject().catch((error: unknown) => reportError(error instanceof Error ? error.message : "Could not create the project."))}>
+                  Add
+                </Button>
+              </div>
+            </Field>
+            <Field label="Category">
+              <select
+                className={inputClass}
+                value={category}
+                onChange={(event) => {
+                  const next = event.target.value;
+                  setCategory(next);
+                  const runnable = workloads.find((item) => item.category === next && item.executable);
+                  if (runnable && (runnable.id === "hash_chain" || runnable.id === "sum_squares" || runnable.id === "mandelbrot")) {
+                    setKind(runnable.id);
+                  }
+                }}
+              >
+                {[...new Map(workloads.map((item) => [item.category, item.category_label])).entries()].map(([id, label]) => (
+                  <option key={id} value={id}>{label}</option>
+                ))}
+              </select>
+            </Field>
+            {blocked && executable.length === 0 ? (
+              <div className="md:col-span-2 rounded-xl border border-line bg-ink/60 p-3 text-sm leading-6">
+                <p>{blocked.unavailable_reason}</p>
+                <p className="mt-2 text-muted">Planned settings: {blocked.fields.join(", ")}.</p>
+              </div>
+            ) : null}
+            {executable.length > 0 ? (
+            <Field label="Algorithm">
               <select
                 className={inputClass}
                 value={kind}
@@ -146,11 +232,23 @@ export function Jobs({ data, now, masterToken, reload, reportError }: PanelProps
                   setName(kindNext === "mandelbrot" ? "Mandelbrot set" : kindNext === "sum_squares" ? "Sum of squares" : "Range scan");
                 }}
               >
-                <option value="mandelbrot">Mandelbrot rendering</option>
-                <option value="hash_chain">Hash chain</option>
-                <option value="sum_squares">Sum of squares</option>
+                {executable.map((item) => (
+                  <option key={item.id} value={item.id}>{item.name}</option>
+                ))}
               </select>
             </Field>
+            ) : null}
+            <Field label="What contributors should know">
+              <input className={inputClass} value={summary} maxLength={500} onChange={(event) => setSummary(event.target.value)} />
+            </Field>
+            <details className="md:col-span-2">
+              <summary className="cursor-pointer text-sm text-muted">Resource request</summary>
+              <Field label="Logical processors requested" hint="Compared with the browser report. This is not measured CPU utilisation.">
+                <input className={inputClass} type="number" min={1} max={256} value={minCores} onChange={(event) => setMinCores(Number(event.target.value))} />
+              </Field>
+            </details>
+            {executable.length > 0 ? (
+            <>
             <Field label="Name">
               <input className={inputClass} value={name} maxLength={60} onChange={(event) => setName(event.target.value)} required />
             </Field>
@@ -189,9 +287,11 @@ export function Jobs({ data, now, masterToken, reload, reportError }: PanelProps
                 </Field>
               </>
             ) : null}
+            </>
+            ) : null}
             <div className="flex gap-2 md:col-span-2">
-              <Button type="submit" disabled={pending}>
-                {pending ? "Starting…" : "Start Job"}
+              <Button type="submit" disabled={pending || executable.length === 0}>
+                {pending ? "Saving…" : "Save draft"}
               </Button>
               <Button tone="ghost" onClick={() => setOpen(false)}>
                 Cancel
@@ -202,7 +302,7 @@ export function Jobs({ data, now, masterToken, reload, reportError }: PanelProps
       ) : null}
 
       {data.jobs.length === 0 ? (
-        <Empty title="No jobs yet." body="Start a Mandelbrot render, a hash chain, or a sum of squares. Connected workers that are not paused will claim the tasks." />
+        <Empty title="No jobs yet." body="Add a supported mathematical job, save the draft, then start it. Contributors still have to accept it." />
       ) : (
         data.jobs.map((job) => {
           const pct = job.task_count === 0 ? 0 : Math.round((job.completed_tasks / job.task_count) * 100);
@@ -217,10 +317,32 @@ export function Jobs({ data, now, masterToken, reload, reportError }: PanelProps
           }
           const names = new Map(data.workers.map((worker) => [worker.id, worker.display_name]));
           return (
-            <Card key={job.id} title={job.name} action={<Pill value={job.status} />}>
+            <Card key={job.id} title={job.name} action={<Pill value={job.paused ? "paused" : job.status} />}>
               <p className="text-sm text-muted">
-                {kindLabel(job.kind)} · {shortId(job.id)} · {job.completed_tasks}/{job.task_count} tasks · created {ago(job.created_at, now)}
+                {job.project_name ? `${job.project_name} · ` : ""}{kindLabel(job.kind)} · {shortId(job.id)} · {job.completed_tasks}/{job.task_count} verified tasks · created {ago(job.created_at, now)}
               </p>
+              <div className="mt-3 flex flex-wrap gap-2">
+                {job.published === false ? (
+                  <Button onClick={() => void api.publishJob(job.id, masterToken).then(() => reload()).catch((error: unknown) => reportError(error instanceof Error ? error.message : "Could not start the job."))}>
+                    Start job
+                  </Button>
+                ) : null}
+                {job.published && !job.paused ? (
+                  <Button tone="ghost" onClick={() => void api.pauseJob(job.id, masterToken).then(() => reload()).catch((error: unknown) => reportError(error instanceof Error ? error.message : "Could not pause the job."))}>
+                    Pause job
+                  </Button>
+                ) : null}
+                {job.paused && job.status !== "cancelled" ? (
+                  <Button tone="ghost" onClick={() => void api.resumeJob(job.id, masterToken).then(() => reload()).catch((error: unknown) => reportError(error instanceof Error ? error.message : "Could not resume the job."))}>
+                    Resume job
+                  </Button>
+                ) : null}
+                {job.status !== "cancelled" && job.status !== "completed" ? (
+                  <Button tone="ghost" onClick={() => void api.cancelJob(job.id, masterToken).then(() => reload()).catch((error: unknown) => reportError(error instanceof Error ? error.message : "Could not cancel the job."))}>
+                    Cancel job
+                  </Button>
+                ) : null}
+              </div>
               {job.kind === "hash_chain" || job.kind === "sum_squares" ? (
                 <p className="mt-1 text-xs text-muted">
                   {job.total_units.toLocaleString()} steps · {job.chunk_size.toLocaleString()} per task · seed {job.seed}
@@ -231,6 +353,9 @@ export function Jobs({ data, now, masterToken, reload, reportError }: PanelProps
                   {job.params.width}×{job.params.height} · {job.params.max_iter} iterations · zoom {job.params.zoom ?? 1} · {job.params.quality} · {job.params.cols * job.params.rows} tiles
                 </p>
               ) : null}
+              <p className="mt-2 text-xs text-muted">
+                {statusLine(data.tasks.filter((task) => task.job_id === job.id))}
+              </p>
               <div className="mt-3 h-1.5 overflow-hidden rounded-full bg-ink">
                 <div className="h-full rounded-full bg-accent" style={{ width: `${pct}%` }} />
               </div>
