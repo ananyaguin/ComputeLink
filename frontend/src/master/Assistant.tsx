@@ -33,8 +33,8 @@ export function Assistant({ data, masterToken, reportError }: PanelProps) {
 
   return (
     <div className="mx-auto max-w-3xl space-y-4">
-      <section className="rounded-2xl border border-line bg-card/90 p-4">
-        <h2 className="text-sm font-semibold">Owner AI Assistant</h2>
+      <section className="surface-card rounded-2xl p-4">
+        <h2 className="text-sm font-semibold tracking-tight">Owner AI Assistant</h2>
         <p className="mt-1 text-sm text-muted">
           Answers use live coordinator records. This assistant recommends only — it cannot approve, reject, publish, or start work.
         </p>
@@ -72,7 +72,7 @@ export function Assistant({ data, masterToken, reportError }: PanelProps) {
         </form>
       </section>
       {reply ? (
-        <section className="rounded-2xl border border-line bg-card/90 p-4">
+        <section className="surface-card rounded-2xl p-4">
           <p className="text-xs text-muted">Mode · {reply.mode}</p>
           <p className="mt-2 text-sm leading-6 whitespace-pre-wrap">{reply.answer}</p>
           {reply.evidence.length > 0 ? (

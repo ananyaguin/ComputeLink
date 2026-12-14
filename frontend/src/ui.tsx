@@ -2,19 +2,23 @@ import type { ButtonHTMLAttributes, ReactNode } from "react";
 import { statusLabel } from "./status";
 
 const tones: Record<string, string> = {
-  active: "bg-ok/15 text-ok",
-  online: "bg-ok/15 text-ok",
-  completed: "bg-ok/15 text-ok",
-  COMPLETED: "bg-ok/15 text-ok",
-  created: "bg-accent/15 text-accent",
-  queued: "bg-accent/15 text-accent",
-  ASSIGNED: "bg-accent/15 text-accent",
-  running: "bg-cyan/15 text-cyan",
-  RUNNING: "bg-cyan/15 text-cyan",
+  active: "bg-accent/15 text-accent",
+  online: "bg-accent/15 text-accent",
+  completed: "bg-accent/15 text-accent",
+  COMPLETED: "bg-accent/15 text-accent",
+  approved: "bg-accent/15 text-accent",
+  created: "bg-cyan/15 text-cyan",
+  queued: "bg-cyan/15 text-cyan",
+  ASSIGNED: "bg-cyan/15 text-cyan",
+  awaiting_owner_review: "bg-warn/15 text-warn",
+  running: "bg-cyan/20 text-cyan",
+  RUNNING: "bg-cyan/20 text-cyan",
   paused: "bg-warn/15 text-warn",
   REQUEUED: "bg-warn/15 text-warn",
+  revision_requested: "bg-warn/15 text-warn",
   needs_attention: "bg-bad/15 text-bad",
   FAILED: "bg-bad/15 text-bad",
+  rejected: "bg-bad/15 text-bad",
   PENDING: "bg-white/5 text-muted",
   offline: "bg-bad/10 text-bad",
   stopped: "bg-white/10 text-muted",
@@ -113,11 +117,17 @@ export function Icon({ name, className = "h-4 w-4" }: { name: IconName; classNam
 export function Mark({ className = "h-9 w-9" }: { className?: string }) {
   return (
     <svg viewBox="0 0 32 32" className={className} aria-hidden>
-      <rect width="32" height="32" rx="9" fill="#42BFFF" />
-      <circle cx="10" cy="16" r="2" fill="#0B1220" />
-      <circle cx="22" cy="10" r="2" fill="#0B1220" />
-      <circle cx="22" cy="22" r="2" fill="#0B1220" />
-      <path d="M12 16h8M12 15.2 20.2 11M12 16.8 20.2 21" stroke="#0B1220" strokeWidth="1.4" />
+      <defs>
+        <linearGradient id="cl-mark" x1="4" y1="4" x2="28" y2="28">
+          <stop stopColor="#42CDB0" />
+          <stop offset="1" stopColor="#239E91" />
+        </linearGradient>
+      </defs>
+      <rect width="32" height="32" rx="9" fill="url(#cl-mark)" />
+      <circle cx="10" cy="16" r="2" fill="#071426" />
+      <circle cx="22" cy="10" r="2" fill="#071426" />
+      <circle cx="22" cy="22" r="2" fill="#071426" />
+      <path d="M12 16h8M12 15.2 20.2 11M12 16.8 20.2 21" stroke="#071426" strokeWidth="1.4" />
     </svg>
   );
 }
@@ -131,10 +141,11 @@ export function Pill({ value }: { value: string }) {
 }
 
 const buttonTones = {
-  primary: "bg-accent text-ink shadow-[0_0_24px_rgb(66_191_255/0.18)] hover:brightness-110",
-  ghost: "border border-line bg-elevated/40 text-text hover:border-accent/40 hover:bg-elevated",
-  bad: "bg-bad text-ink hover:brightness-110",
-  warn: "bg-warn text-ink hover:brightness-110",
+  primary:
+    "bg-accent text-ink shadow-[0_0_28px_rgb(66_205_176/0.22)] hover:brightness-110 active:scale-[0.98]",
+  ghost: "border border-line bg-elevated/50 text-text hover:border-accent/40 hover:bg-elevated active:scale-[0.98]",
+  bad: "bg-bad text-ink hover:brightness-110 active:scale-[0.98]",
+  warn: "bg-warn text-ink hover:brightness-110 active:scale-[0.98]",
 };
 
 export function Button({
@@ -146,14 +157,14 @@ export function Button({
   return (
     <button
       type={type}
-      className={`rounded-xl px-3.5 py-2 text-sm font-semibold transition disabled:pointer-events-none disabled:opacity-40 ${buttonTones[tone]} ${className}`}
+      className={`rounded-xl px-3.5 py-2 text-sm font-semibold transition duration-150 disabled:pointer-events-none disabled:opacity-40 ${buttonTones[tone]} ${className}`}
       {...props}
     />
   );
 }
 
 export const inputClass =
-  "w-full rounded-xl border border-line bg-ink/80 px-3 py-2 text-sm text-text outline-none transition focus:border-accent/70";
+  "w-full rounded-xl border border-line bg-ink/70 px-3 py-2 text-sm text-text outline-none transition placeholder:text-muted/70 focus:border-accent/70 focus:bg-ink/90";
 
 export function Field({ label, hint, children }: { label: string; hint?: string; children: ReactNode }) {
   return (
@@ -167,10 +178,10 @@ export function Field({ label, hint, children }: { label: string; hint?: string;
 
 export function Card({ title, action, children, className = "" }: { title?: string; action?: ReactNode; children: ReactNode; className?: string }) {
   return (
-    <section className={`card-lift rounded-2xl border border-line bg-card/90 p-4 shadow-[0_10px_30px_rgb(0_0_0/0.18)] ${className}`}>
+    <section className={`card-lift surface-card rounded-2xl p-4 ${className}`}>
       {title ? (
         <div className="mb-3 flex items-center justify-between gap-3">
-          <h2 className="text-sm font-semibold tracking-wide">{title}</h2>
+          <h2 className="text-sm font-semibold tracking-wide text-text">{title}</h2>
           {action}
         </div>
       ) : null}
@@ -180,23 +191,29 @@ export function Card({ title, action, children, className = "" }: { title?: stri
 }
 
 export function Skeleton({ className = "" }: { className?: string }) {
-  return <div className={`animate-pulse rounded-xl bg-elevated/80 ${className}`} />;
+  return <div className={`skeleton-shine rounded-xl ${className}`} />;
 }
 
 export function Empty({ title, body }: { title: string; body: string }) {
   return (
-    <div className="rounded-2xl border border-dashed border-line bg-card/40 px-4 py-8">
+    <div className="rounded-2xl border border-dashed border-line bg-card/30 px-4 py-10 text-center">
+      <div className="mx-auto mb-3 flex h-10 w-10 items-center justify-center rounded-xl border border-line bg-elevated/60 text-accent">
+        <svg viewBox="0 0 24 24" className="h-5 w-5" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden>
+          <rect x="4" y="4" width="16" height="16" rx="2" />
+          <path d="M8 12h8M12 8v8" />
+        </svg>
+      </div>
       <p className="font-medium">{title}</p>
-      <p className="mt-1 max-w-xl text-sm leading-6 text-muted">{body}</p>
+      <p className="mx-auto mt-1 max-w-xl text-sm leading-6 text-muted">{body}</p>
     </div>
   );
 }
 
 export function Metric({ label, value, hint }: { label: string; value: number | string; hint?: string }) {
   return (
-    <div className="card-lift rounded-2xl border border-line bg-card/90 px-4 py-3 shadow-[0_10px_30px_rgb(0_0_0/0.12)]">
-      <p className="text-xs text-muted">{label}</p>
-      <p className="mt-1 text-2xl font-semibold tabular-nums tracking-tight">{value}</p>
+    <div className="card-lift surface-card rounded-2xl px-4 py-3">
+      <p className="text-xs uppercase tracking-wide text-muted">{label}</p>
+      <p className="mt-1 text-2xl font-semibold tabular-nums tracking-tight text-text">{value}</p>
       {hint ? <p className="mt-1 text-xs text-muted">{hint}</p> : null}
     </div>
   );

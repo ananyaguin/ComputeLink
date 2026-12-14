@@ -157,22 +157,22 @@ export function ContributorWorkspace(props: {
 
   return (
     <div data-testid="contributor-dashboard" className="min-h-screen w-full overflow-x-hidden md:grid" style={{ gridTemplateColumns: "220px minmax(0,1fr)" }}>
-      <aside className="border-line bg-panel/80 backdrop-blur md:min-h-screen md:border-r">
-        <div className="flex items-center gap-3 px-4 py-4">
+      <aside className="glass-nav border-r border-line md:min-h-screen">
+        <div className="flex items-center gap-3 px-4 py-5">
           <Mark className="h-8 w-8 shrink-0" />
           <div className="min-w-0">
-            <p className="truncate text-sm font-semibold">ComputeLink</p>
-            <p className="text-xs text-muted">Contributor</p>
+            <p className="truncate text-sm font-semibold tracking-tight">ComputeLink</p>
+            <p className="text-xs text-muted">Contributor workspace</p>
           </div>
         </div>
-        <nav className="flex gap-1 overflow-x-auto px-2 pb-3 md:flex-col">
+        <nav className="flex gap-1 overflow-x-auto px-2 pb-3 md:flex-col md:gap-0.5">
           {NAV.map((item) => (
             <button
               key={item.id}
               type="button"
               onClick={() => setTab(item.id)}
-              className={`rounded-xl px-3 py-2 text-left text-sm whitespace-nowrap ${
-                tab === item.id ? "bg-accent text-ink" : "text-muted hover:bg-elevated hover:text-text"
+              className={`rounded-xl px-3 py-2.5 text-left text-sm whitespace-nowrap transition ${
+                tab === item.id ? "nav-item-active" : "text-muted hover:bg-elevated/70 hover:text-text"
               }`}
             >
               {item.label}
@@ -181,9 +181,10 @@ export function ContributorWorkspace(props: {
         </nav>
       </aside>
       <main className="min-w-0 max-w-3xl overflow-x-hidden px-4 py-4 md:max-w-none md:px-6">
-        <header className="mb-5 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+        <header className="glass-panel mb-5 flex flex-col gap-2 rounded-2xl px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
           <div>
-            <h1 className="text-lg font-semibold">{NAV.find((item) => item.id === tab)?.label}</h1>
+            <p className="text-[11px] font-medium uppercase tracking-[0.14em] text-accent/80">Contributor dashboard</p>
+            <h1 className="text-lg font-semibold tracking-tight">{NAV.find((item) => item.id === tab)?.label}</h1>
             <p className="text-xs text-muted">
               {props.contributor} · {props.sessionName} · {sessionLabel(props.sessionStatus)}
             </p>
@@ -192,10 +193,11 @@ export function ContributorWorkspace(props: {
             <span data-testid="contributor-status" className={`rounded-full px-2.5 py-1 font-medium ${statusTone(props.status)}`}>
               {headlineLabel(props.status)}
             </span>
-            <span className="rounded-full border border-line bg-card px-2.5 py-1 text-muted">{props.connection}</span>
-            <span className="rounded-full border border-line bg-card px-2.5 py-1 text-muted">{props.online ? "Online" : "Offline"}</span>
+            <span className="rounded-full border border-line bg-elevated/60 px-2.5 py-1 text-muted">{props.connection}</span>
+            <span className="rounded-full border border-line bg-elevated/60 px-2.5 py-1 text-muted">{props.online ? "Online" : "Offline"}</span>
           </div>
         </header>
+        <div className="page-enter">
 
         {props.error ? (
           <p role="alert" className="mb-4 rounded-xl border border-bad/40 bg-card px-3 py-2 text-sm text-bad">
@@ -282,7 +284,9 @@ export function ContributorWorkspace(props: {
                         View job
                       </Button>
                       {!offer.accepted ? (
-                        <Button onClick={() => props.onOffer("accept", offer.job_id)}>Accept work</Button>
+                        <Button tone="ghost" className="border-accent/40 text-accent hover:bg-accent/10" onClick={() => props.onOffer("accept", offer.job_id)}>
+                          Accept work
+                        </Button>
                       ) : !offer.contributing ? (
                         <Button
                           disabled={!offer.eligible}
@@ -529,6 +533,7 @@ export function ContributorWorkspace(props: {
             </div>
           </section>
         ) : null}
+        </div>
       </main>
 
       {selectedOffer ? (
@@ -592,9 +597,9 @@ export function ContributorWorkspace(props: {
 
 function Metric({ label, value }: { label: string; value: string }) {
   return (
-    <div className="min-w-0 rounded-2xl border border-line bg-card/90 px-3 py-3">
-      <p className="text-xs text-muted">{label}</p>
-      <p className="mt-1 truncate text-xl font-semibold tabular-nums">{value}</p>
+    <div className="card-lift surface-card min-w-0 rounded-2xl px-3 py-3">
+      <p className="text-xs uppercase tracking-wide text-muted">{label}</p>
+      <p className="mt-1 truncate text-xl font-semibold tabular-nums text-text">{value}</p>
     </div>
   );
 }
@@ -627,9 +632,9 @@ function statusTone(status: Headline): string {
   switch (status) {
     case "online":
     case "waiting":
-      return "bg-ok/15 text-ok";
+      return "bg-accent/15 text-accent";
     case "executing":
-      return "bg-cyan/15 text-cyan";
+      return "bg-accent/15 text-accent";
     case "connecting":
     case "syncing":
     case "paused":

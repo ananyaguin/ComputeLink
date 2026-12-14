@@ -97,14 +97,19 @@ export function Overview({ data, now, masterToken, joinUrl, reload, setJoinUrl, 
 
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap items-end justify-between gap-3">
+      <section className="infra-hero relative overflow-hidden rounded-2xl border border-line px-5 py-6">
+        <div className="relative z-10 flex flex-wrap items-end justify-between gap-3">
         <div>
-          <div className="flex items-center gap-2">
-            <h2 className="text-xl font-semibold">{session.name}</h2>
+          <p className="text-[11px] font-medium uppercase tracking-[0.14em] text-accent/90">Session overview</p>
+          <div className="mt-1 flex items-center gap-2">
+            <h2 className="text-xl font-semibold tracking-tight">{session.name}</h2>
             <Pill value={session.status} />
           </div>
           <p className="mt-1 font-mono text-xs text-muted">{shortId(session.id)}</p>
           {session.description ? <p className="mt-1 text-sm text-muted">{session.description}</p> : null}
+          <p className="mt-3 text-sm text-muted">
+            {session.connected_workers} connected · {activeJobs} active jobs · {running} tasks running · {completed} verified
+          </p>
         </div>
         <div className="flex gap-2">
           <Button
@@ -142,9 +147,10 @@ export function Overview({ data, now, masterToken, joinUrl, reload, setJoinUrl, 
             Stop
           </Button>
         </div>
-      </div>
+        </div>
+      </section>
 
-      <Card title="Session topology">
+      <Card title="Network topology">
         <SessionTopology workers={workers} tasks={tasks} />
       </Card>
 
@@ -162,7 +168,7 @@ export function Overview({ data, now, masterToken, joinUrl, reload, setJoinUrl, 
             <Count label="Pending" value={pendingTasks} />
             <Count label="Assigned" value={assigned} />
             <Count label="Running" value={running} tone="text-cyan" />
-            <Count label="Completed" value={completed} tone="text-ok" />
+            <Count label="Completed" value={completed} tone="text-accent" />
             <Count label="Failed" value={failed} tone="text-bad" />
             <Count label="Reassigned" value={reassigned} tone="text-warn" />
           </dl>
@@ -270,7 +276,7 @@ export function Overview({ data, now, masterToken, joinUrl, reload, setJoinUrl, 
                   Network help
                 </Button>
               </div>
-              {copyNote ? <p className="mt-3 text-sm text-ok">{copyNote}</p> : null}
+              {copyNote ? <p className="mt-3 text-sm text-accent">{copyNote}</p> : null}
               {copyError ? (
                 <p role="alert" className="mt-3 text-sm text-bad">
                   {copyError}

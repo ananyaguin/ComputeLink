@@ -69,7 +69,7 @@ function ProfileMenu({ onLeave }: { onLeave: () => void }) {
     <div className="relative shrink-0" ref={root}>
       <button
         type="button"
-        className="flex h-8 w-8 items-center justify-center rounded-full bg-accent text-xs font-semibold text-ink"
+        className="flex h-8 w-8 items-center justify-center rounded-full bg-accent text-xs font-semibold text-ink shadow-[0_0_16px_rgb(66_205_176/0.35)]"
         aria-haspopup="menu"
         aria-expanded={open}
         aria-label={account ? `Account menu for ${account.displayName}` : "Account menu"}
@@ -308,25 +308,25 @@ export function Dashboard() {
     : null;
 
   return (
-    <div className="min-h-screen md:grid" style={{ gridTemplateColumns: collapsed ? "76px minmax(0,1fr)" : "232px minmax(0,1fr)" }}>
-      <aside className="border-line bg-panel/80 backdrop-blur md:min-h-screen md:border-r">
-        <div className="flex items-center gap-3 px-4 py-4">
+    <div className="min-h-screen md:grid" style={{ gridTemplateColumns: collapsed ? "76px minmax(0,1fr)" : "240px minmax(0,1fr)" }}>
+      <aside className="glass-nav border-r border-line md:min-h-screen">
+        <div className="flex items-center gap-3 px-4 py-5">
           <Mark className="h-8 w-8 shrink-0" />
           {collapsed ? null : (
             <div className="min-w-0">
-              <p className="truncate text-sm font-semibold">ComputeLink</p>
-              <p className="text-xs text-muted">Master</p>
+              <p className="truncate text-sm font-semibold tracking-tight">ComputeLink</p>
+              <p className="text-xs text-muted">Owner control center</p>
             </div>
           )}
         </div>
-        <nav className="flex gap-1 overflow-x-auto px-2 pb-3 md:flex-col">
+        <nav className="flex gap-1 overflow-x-auto px-2 pb-3 md:flex-col md:gap-0.5">
           {TABS.map(([id, label, icon]) => (
             <button
               key={id}
               type="button"
               onClick={() => select(id)}
-              className={`flex items-center gap-2 rounded-xl px-3 py-2 text-left text-sm whitespace-nowrap transition ${
-                tab === id ? "bg-accent text-ink" : "text-muted hover:bg-elevated hover:text-text"
+              className={`flex items-center gap-2 rounded-xl px-3 py-2.5 text-left text-sm whitespace-nowrap transition ${
+                tab === id ? "nav-item-active" : "text-muted hover:bg-elevated/70 hover:text-text"
               }`}
             >
               <Icon name={icon as IconName} />
@@ -336,33 +336,34 @@ export function Dashboard() {
         </nav>
         <button
           type="button"
-          className="m-3 hidden rounded-xl border border-line px-3 py-2 text-xs text-muted hover:text-text md:block"
+          className="m-3 hidden rounded-xl border border-line px-3 py-2 text-xs text-muted hover:border-accent/30 hover:text-text md:block"
           onClick={() => setCollapsed((value) => !value)}
         >
           {collapsed ? "»" : "Collapse"}
         </button>
       </aside>
       <main className="min-w-0 px-4 py-4 md:px-6">
-        <header className="mb-5 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <header className="glass-panel mb-5 flex flex-col gap-3 rounded-2xl px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
           <div>
-            <h1 className="text-lg font-semibold">{tabTitle(tab)}</h1>
+            <p className="text-[11px] font-medium uppercase tracking-[0.14em] text-accent/80">Owner dashboard</p>
+            <h1 className="text-lg font-semibold tracking-tight">{tabTitle(tab)}</h1>
             <p className="text-xs text-muted">{data ? data.session.name : "Loading session"}</p>
           </div>
           <div className="flex items-center gap-2">
             <div className="flex min-w-0 items-center gap-2 overflow-x-auto text-xs">
               {data ? <Pill value={data.session.status} /> : null}
-              <span className="rounded-full border border-line bg-card px-2.5 py-1 text-muted">
+              <span className="rounded-full border border-line bg-elevated/60 px-2.5 py-1 text-muted">
                 {data ? data.session.connected_workers : "—"} connected
               </span>
-              <span className="inline-flex items-center gap-1.5 rounded-full border border-line bg-card px-2.5 py-1 text-muted">
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-line bg-elevated/60 px-2.5 py-1 text-muted">
                 <span
-                  className={`h-1.5 w-1.5 rounded-full ${socketState === "open" ? "live-dot bg-cyan" : socketState === "connecting" ? "bg-warn" : "bg-bad"}`}
+                  className={`h-1.5 w-1.5 rounded-full ${socketState === "open" ? "live-dot bg-accent" : socketState === "connecting" ? "bg-warn" : "bg-bad"}`}
                 />
                 {socketCopy(socketState)}
               </span>
               <button
                 type="button"
-                className="rounded-full border border-line bg-card px-2.5 py-1 text-muted hover:text-text"
+                className="rounded-full border border-line bg-elevated/60 px-2.5 py-1 text-muted hover:border-accent/40 hover:text-text"
                 onClick={() => select("overview")}
               >
                 {data ? data.events.length : 0} {data?.events.length === 1 ? "event" : "events"}
@@ -377,7 +378,9 @@ export function Dashboard() {
           </p>
         ) : null}
         {panels ? (
-          <Panel tab={tab} props={panels} />
+          <div className="page-enter">
+            <Panel tab={tab} props={panels} />
+          </div>
         ) : (
           <div className="grid gap-3 sm:grid-cols-3" aria-busy="true" aria-label="Loading session">
             <Skeleton className="h-20" />
@@ -447,79 +450,83 @@ function Welcome({
   return (
     <main className="min-h-screen">
       <div className="mx-auto flex min-h-screen max-w-5xl flex-col px-6 py-8">
-        <header className="flex items-center justify-between gap-4">
+        <header className="glass-panel flex items-center justify-between gap-4 rounded-2xl px-4 py-3">
           <div className="flex items-center gap-3">
             <Mark />
             <div>
-              <p className="text-sm font-semibold">ComputeLink</p>
-              <p className="text-xs text-muted">Browser workers, one coordinator</p>
+              <p className="text-sm font-semibold tracking-tight">ComputeLink</p>
+              <p className="text-xs text-muted">Distributed browser computing</p>
             </div>
           </div>
           <div className="flex items-center gap-3">
-            <a className="text-sm text-muted underline-offset-2 hover:text-text hover:underline" href="/account">
+            <a className="text-sm text-muted underline-offset-2 hover:text-accent hover:underline" href="/account">
               Register or log in
             </a>
-            <span className="inline-flex items-center gap-2 rounded-full border border-line bg-card px-3 py-1 text-xs text-muted">
-              <span className={`h-1.5 w-1.5 rounded-full ${config ? "bg-ok" : error ? "bg-bad" : "bg-warn"}`} />
+            <span className="inline-flex items-center gap-2 rounded-full border border-line bg-elevated/50 px-3 py-1 text-xs text-muted">
+              <span className={`h-1.5 w-1.5 rounded-full ${config ? "bg-accent" : error ? "bg-bad" : "bg-warn"}`} />
               {config ? "Coordinator reachable" : error ? "Coordinator unreachable" : "Checking coordinator"}
             </span>
           </div>
         </header>
-        <div className="flex flex-1 flex-col items-start py-14">
-          <h1 className="max-w-2xl text-4xl font-semibold tracking-tight sm:text-5xl">Your Computing Power. Connected.</h1>
-          <p className="mt-4 max-w-2xl text-base leading-7 text-muted">
-            An owner creates a session. Contributors open an invitation, consent, and run tasks in their own browsers. Java assigns the work and checks every result. Python only recommends a worker.
-          </p>
-          <div className="mt-8 flex flex-wrap gap-3">
-            <Button className="px-5 py-3" onClick={onOpen}>
-              Create Computing Session
-            </Button>
-            <a className="rounded-xl border border-line px-5 py-3 text-sm font-semibold hover:border-accent/40" href="/account">
-              Open an account
-            </a>
-          </div>
-          <div className="mt-12 grid gap-4 md:grid-cols-3">
-            <Info title="How work moves" body="Java splits a job into tasks, leases each one to a consented worker, and accepts a result only from the worker that holds the lease." />
-            <Info title="What each person does" body="The owner starts, pauses, and completes a session. A contributor sets a task limit, then pauses, resumes, or leaves." />
-            <Info title="What stays on one device" body="RAM and GPU memory are not pooled. A closed browser stops. Offline mode does not receive new tasks. A finished result can be sent after reconnect." />
-          </div>
-          <div className="mt-4 grid gap-4 md:grid-cols-3">
-            <Info title="Workloads" body="Hash chain, Mandelbrot tiles, and sum of squares. Java recomputes the chain, samples the tile, and checks the sum against a closed form." />
-            <Info title="Scheduling" body="The Python service can rank workers from measured or clearly labeled synthetic rows. If it is down, Java keeps assigning." />
-            <Info title="Checkpoints" body="Hash chain and sum of squares can resume from a checked integer state. A Mandelbrot tile restarts. Its row checksum is stored, not the pixels." />
-            <Info title="Architecture" body="The browser runs a supported task. Java leases it and checks the result. Python may rank workers. It cannot assign a task." />
-            <Info title="Security" body="Join links expire. A contributor consents before work starts and can leave. Worker tokens are not the owner token." />
-          </div>
-          <AccountSessions />
-          <button type="button" className="mt-4 text-sm text-muted underline-offset-2 hover:text-text hover:underline" onClick={() => setRestoreOpen((open) => !open)}>
-            Open an existing session
-          </button>
-          {restoreOpen ? (
-            <form
-              className="mt-4 w-full max-w-md space-y-3 rounded-2xl border border-line bg-card/90 p-4 backdrop-blur"
-              onSubmit={(event) => {
-                event.preventDefault();
-                onRestore(sessionId.trim(), masterToken.trim());
-              }}
-            >
-              <Field label="Session ID">
-                <input className={inputClass} value={sessionId} onChange={(event) => setSessionId(event.target.value)} required />
-              </Field>
-              <Field label="Master token">
-                <input className={inputClass} value={masterToken} onChange={(event) => setMasterToken(event.target.value)} required />
-              </Field>
-              <Button type="submit" tone="ghost">
-                Open session
-              </Button>
-            </form>
-          ) : null}
-          {error && !dialogOpen ? (
-            <p role="alert" className="mt-4 max-w-lg text-sm text-bad">
-              {error}
+        <div className="infra-hero relative mt-8 overflow-hidden rounded-3xl border border-line px-6 py-12 sm:px-10">
+          <div className="relative z-10">
+            <p className="text-[11px] font-medium uppercase tracking-[0.16em] text-accent">Infrastructure platform</p>
+            <h1 className="mt-3 max-w-2xl text-4xl font-semibold tracking-tight sm:text-5xl">ComputeLink</h1>
+            <p className="mt-2 max-w-xl text-lg text-text/90">Your Computing Power. Connected.</p>
+            <p className="mt-4 max-w-2xl text-base leading-7 text-muted">
+              An owner creates a session. Contributors open an invitation, consent, and run tasks in their own browsers. Java assigns the work and checks every result. Python only recommends a worker.
             </p>
-          ) : null}
+            <div className="mt-8 flex flex-wrap gap-3">
+              <Button className="px-5 py-3" onClick={onOpen}>
+                Create Computing Session
+              </Button>
+              <a className="rounded-xl border border-line bg-elevated/40 px-5 py-3 text-sm font-semibold hover:border-accent/40" href="/account">
+                Open an account
+              </a>
+            </div>
+          </div>
         </div>
-        <footer className="border-t border-line py-6 text-xs leading-5 text-muted">
+        <div className="mt-10 grid gap-4 md:grid-cols-3">
+          <Info title="How work moves" body="Java splits a job into tasks, leases each one to a consented worker, and accepts a result only from the worker that holds the lease." />
+          <Info title="What each person does" body="The owner starts, pauses, and completes a session. A contributor sets a task limit, then pauses, resumes, or leaves." />
+          <Info title="What stays on one device" body="RAM and GPU memory are not pooled. A closed browser stops. Offline mode does not receive new tasks. A finished result can be sent after reconnect." />
+        </div>
+        <div className="mt-4 grid gap-4 md:grid-cols-3">
+          <Info title="Workloads" body="Hash chain, Mandelbrot tiles, and sum of squares. Java recomputes the chain, samples the tile, and checks the sum against a closed form." />
+          <Info title="Scheduling" body="The Python service can rank workers from measured or clearly labeled synthetic rows. If it is down, Java keeps assigning." />
+          <Info title="Checkpoints" body="Hash chain and sum of squares can resume from a checked integer state. A Mandelbrot tile restarts. Its row checksum is stored, not the pixels." />
+          <Info title="Architecture" body="The browser runs a supported task. Java leases it and checks the result. Python may rank workers. It cannot assign a task." />
+          <Info title="Security" body="Join links expire. A contributor consents before work starts and can leave. Worker tokens are not the owner token." />
+        </div>
+        <AccountSessions />
+        <button type="button" className="mt-4 text-sm text-muted underline-offset-2 hover:text-accent hover:underline" onClick={() => setRestoreOpen((open) => !open)}>
+          Open an existing session
+        </button>
+        {restoreOpen ? (
+          <form
+            className="glass-panel mt-4 w-full max-w-md space-y-3 rounded-2xl p-4"
+            onSubmit={(event) => {
+              event.preventDefault();
+              onRestore(sessionId.trim(), masterToken.trim());
+            }}
+          >
+            <Field label="Session ID">
+              <input className={inputClass} value={sessionId} onChange={(event) => setSessionId(event.target.value)} required />
+            </Field>
+            <Field label="Master token">
+              <input className={inputClass} value={masterToken} onChange={(event) => setMasterToken(event.target.value)} required />
+            </Field>
+            <Button type="submit" tone="ghost">
+              Open session
+            </Button>
+          </form>
+        ) : null}
+        {error && !dialogOpen ? (
+          <p role="alert" className="mt-4 max-w-lg text-sm text-bad">
+            {error}
+          </p>
+        ) : null}
+        <footer className="mt-10 border-t border-line py-6 text-xs leading-5 text-muted">
           ComputeLink runs in the browser you leave open. It does not keep computing after that browser closes, and it does not combine the memory of several machines into one.
         </footer>
       </div>
@@ -565,8 +572,8 @@ function Welcome({
 
 function Info({ title, body }: { title: string; body: string }) {
   return (
-    <section className="rounded-2xl border border-line bg-card px-4 py-4">
-      <h2 className="text-sm font-semibold">{title}</h2>
+    <section className="card-lift surface-card rounded-2xl px-4 py-4">
+      <h2 className="text-sm font-semibold text-text">{title}</h2>
       <p className="mt-2 text-sm leading-6 text-muted">{body}</p>
     </section>
   );

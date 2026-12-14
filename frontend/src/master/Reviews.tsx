@@ -86,7 +86,7 @@ export function Reviews({ data, now, masterToken, reportError }: PanelProps) {
             <button
               key={id || "all"}
               type="button"
-              className={`rounded-full border px-3 py-1 text-xs ${filter === id ? "border-accent bg-accent text-ink" : "border-line text-muted"}`}
+              className={`rounded-full border px-3 py-1 text-xs transition ${filter === id ? "border-accent bg-accent text-ink" : "border-line text-muted hover:border-accent/40"}`}
               onClick={() => setFilter(id)}
             >
               {label}
@@ -101,7 +101,7 @@ export function Reviews({ data, now, masterToken, reportError }: PanelProps) {
               <li key={row.id}>
                 <button
                   type="button"
-                  className={`w-full rounded-2xl border px-4 py-3 text-left ${selected?.id === row.id ? "border-accent bg-card" : "border-line bg-card/80 hover:border-accent/40"}`}
+                  className={`w-full rounded-2xl border px-4 py-3 text-left transition ${selected?.id === row.id ? "border-accent bg-elevated accent-edge" : "border-line surface-card hover:border-accent/40"}`}
                   onClick={() => setSelected(row)}
                 >
                   <div className="flex flex-wrap items-center gap-2">
