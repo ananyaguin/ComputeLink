@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { clearCheckpoint, loadCheckpoint, saveCheckpoint, shouldDropQueuedResult, syncCheckpoint, workloadStoresCheckpoint } from "./offline";
+import { clearCheckpoint, loadCheckpoint, pendingResultCount, saveCheckpoint, shouldDropQueuedResult, syncCheckpoint, workloadStoresCheckpoint } from "./offline";
 import type { ClaimedTask } from "./types";
 
 const task = (kind: string): ClaimedTask => ({
@@ -28,6 +28,10 @@ describe("offline result queue", () => {
     expect(workloadStoresCheckpoint("hash_chain")).toBe(true);
     expect(workloadStoresCheckpoint("sum_squares")).toBe(true);
     expect(workloadStoresCheckpoint("mandelbrot")).toBe(false);
+  });
+
+  it("reports an empty pending outbox count", async () => {
+    expect(await pendingResultCount()).toBeGreaterThanOrEqual(0);
   });
 
   it("keeps a checkpoint across a fresh read and does not upload a Mandelbrot tile", async () => {

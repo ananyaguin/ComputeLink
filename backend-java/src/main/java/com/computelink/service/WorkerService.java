@@ -241,12 +241,19 @@ public class WorkerService {
         LocalDateTime now = kit.now();
         touch(worker, now);
         String note = request.benchmarkMs() != null ? "benchmark" : "capabilities";
-        telemetry(worker, note, now);
+        telemetry(worker, note, now, request);
         if (request.benchmarkMs() != null) {
             kit.log(
                     worker.getSession(),
                     "worker.benchmark",
                     worker.getDisplayName() + " benchmark finished in " + Math.round(request.benchmarkMs()) + " ms"
+            );
+        }
+        if (request.gpuBenchmarkMs() != null) {
+            kit.log(
+                    worker.getSession(),
+                    "worker.gpu_benchmark",
+                    worker.getDisplayName() + " GPU benchmark finished in " + Math.round(request.gpuBenchmarkMs()) + " ms"
             );
         }
         kit.publish(worker.getSession().getId(), "workers");
@@ -508,6 +515,10 @@ public class WorkerService {
     }
 
     private void telemetry(Worker worker, String note, LocalDateTime now) {
+        telemetry(worker, note, now, null);
+    }
+
+    private void telemetry(Worker worker, String note, LocalDateTime now, Wire.CapabilityRequest request) {
         WorkerTelemetry row = new WorkerTelemetry();
         row.setWorker(worker);
         row.setHardwareConcurrency(worker.getHardwareConcurrency());
@@ -518,6 +529,16 @@ public class WorkerService {
         row.setBrowser(worker.getBrowser());
         row.setDeviceType(worker.getDeviceType());
         row.setNote(note);
+        row.setProfileVersion(1);
+        if (request != null) {
+            row.setJsHeapMb(request.jsHeapMb());
+            row.setGpuAdapter(request.gpuAdapter() == null ? null : clip(request.gpuAdapter(), 120));
+            row.setCoordinatorRttMs(request.coordinatorRttMs());
+            if (request.profileVersion() != null) {
+                row.setProfileVersion(request.profileVersion());
+            }
+            row.setGpuBenchmarkMs(request.gpuBenchmarkMs());
+        }
         row.setRecordedAt(now);
         tasks.saveTelemetry(row);
     }

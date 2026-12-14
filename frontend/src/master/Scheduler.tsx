@@ -1,9 +1,21 @@
 import { useEffect, useState } from "react";
+import { api } from "../api";
 import { formatMs, shortId } from "../format";
 import { aiOrigin } from "../origin";
-import { Card, Empty, Pill } from "../ui";
+import { Button, Card, Empty, Pill } from "../ui";
 import type { Job, Task, Worker } from "../types";
 import type { PanelProps } from "./props";
+
+type DecisionRow = {
+  id: string;
+  task_id: string;
+  worker_id: string;
+  mode: string;
+  decision: string;
+  reason: string;
+  predicted_ms: number | null;
+  created_at: string;
+};
 
 type AdviceWorker = {
   worker_id: string;
@@ -38,16 +50,26 @@ function complexity(task: Task, job: Job | undefined): number {
   return Math.max(0, task.end_unit - task.start_unit);
 }
 
-export function Scheduler({ data }: PanelProps) {
+export function Scheduler({ data, masterToken, reportError }: PanelProps) {
   const present = data.workers.filter((worker) => worker.status !== "left");
   const benchmarkIters = data.settings.benchmark_iters;
   const [advice, setAdvice] = useState<Advice | null>(null);
   const [aiState, setAiState] = useState<"loading" | "ready" | "down">("loading");
+  const [trainNote, setTrainNote] = useState("");
+  const [training, setTraining] = useState(false);
+  const [decisions, setDecisions] = useState<DecisionRow[]>([]);
   const signature = [
     data.settings.benchmark_iters,
     ...data.workers.map((worker) => `${worker.id}:${worker.status}:${worker.missed_heartbeats}:${worker.benchmark_ms}`),
     ...data.tasks.map((task) => `${task.id}:${task.status}:${task.attempt_number}`),
   ].join("|");
+
+  useEffect(() => {
+    void api
+      .scheduleDecisions(data.session.id, masterToken)
+      .then(setDecisions)
+      .catch(() => setDecisions([]));
+  }, [data.session.id, masterToken, signature]);
 
   useEffect(() => {
     const jobs = new Map(data.jobs.map((job) => [job.id, job]));
@@ -113,7 +135,37 @@ export function Scheduler({ data }: PanelProps) {
           </div>
         </dl>
         <p className="mt-3 text-sm leading-6 text-muted">
-          Java assigns work. Eager claim gives the oldest pending task to the worker that asks. Rule mode uses a stored benchmark: above 200 ms takes the smallest range, otherwise the largest. AI mode calls the prediction service and keeps the rule when that call fails or the numbers are unusable. Workers do not assign work to each other.
+          Java assigns work. Eager claim gives the oldest pending task to the worker that asks. Rule mode uses a stored benchmark: above 200 ms takes the smallest range, otherwise the largest. Round-robin withholds a claim when another available worker has fewer completed tasks. AI mode calls the prediction service with measured history and falls back to the rule when that call fails or the numbers are unusable. Workers do not assign work to each other.
+        </p>
+        <div className="mt-3 flex flex-wrap items-center gap-3">
+          <Button
+            disabled={training}
+            onClick={() => {
+              setTraining(true);
+              setTrainNote("");
+              void api
+                .trainSchedule(data.session.id, masterToken)
+                .then((result) => {
+                  setTrainNote(
+                    typeof result.note === "string"
+                      ? result.note
+                      : "Training request accepted. Holdout metrics come from the prediction service response.",
+                  );
+                })
+                .catch((error: unknown) => {
+                  const message = error instanceof Error ? error.message : "Training failed.";
+                  setTrainNote(message);
+                  reportError(message);
+                })
+                .finally(() => setTraining(false));
+            }}
+          >
+            {training ? "Training…" : "Train on measured rows"}
+          </Button>
+          {trainNote ? <p className="text-sm text-muted">{trainNote}</p> : null}
+        </div>
+        <p className="mt-2 text-xs text-muted">
+          Needs at least 24 successful measured durations in this session. Training does not invent speedups. AI versus round-robin comparisons require the same devices and workload with `computelink.scheduler` switched between `ai` and `round_robin`.
         </p>
       </Card>
       <Card title="Prediction service">
@@ -183,6 +235,38 @@ export function Scheduler({ data }: PanelProps) {
               </li>
             </ul>
           </>
+        )}
+      </Card>
+      <Card title="Allocation decisions">
+        {decisions.length === 0 ? (
+          <p className="text-sm text-muted">No persisted schedule decisions yet. Decisions appear after workers claim tasks.</p>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-sm">
+              <thead className="text-xs text-muted">
+                <tr>
+                  <th className="py-2 pr-3 font-normal">When</th>
+                  <th className="py-2 pr-3 font-normal">Mode</th>
+                  <th className="py-2 pr-3 font-normal">Decision</th>
+                  <th className="py-2 pr-3 font-normal">Worker</th>
+                  <th className="py-2 pr-3 font-normal">Predicted</th>
+                  <th className="py-2 font-normal">Reason</th>
+                </tr>
+              </thead>
+              <tbody>
+                {decisions.slice(0, 20).map((row) => (
+                  <tr key={row.id} className="border-t border-white/10">
+                    <td className="py-2 pr-3 text-xs text-muted">{row.created_at}</td>
+                    <td className="py-2 pr-3">{row.mode}</td>
+                    <td className="py-2 pr-3">{row.decision}</td>
+                    <td className="py-2 pr-3 font-mono text-xs">{shortId(row.worker_id)}</td>
+                    <td className="py-2 pr-3">{row.predicted_ms == null ? "—" : formatMs(row.predicted_ms)}</td>
+                    <td className="py-2 text-muted">{row.reason}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         )}
       </Card>
       {present.length === 0 ? (

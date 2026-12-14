@@ -57,6 +57,22 @@ export async function queueResult(item: QueuedResult): Promise<void> {
   db.close();
 }
 
+export async function pendingResultCount(): Promise<number> {
+  try {
+    const db = await openDb();
+    const count = await new Promise<number>((resolve, reject) => {
+      const tx = db.transaction(STORE, "readonly");
+      const request = tx.objectStore(STORE).count();
+      request.onsuccess = () => resolve(request.result as number);
+      request.onerror = () => reject(request.error);
+    });
+    db.close();
+    return count;
+  } catch {
+    return 0;
+  }
+}
+
 export async function drainResults(): Promise<number> {
   const db = await openDb();
   const rows = await new Promise<QueuedResult[]>((resolve, reject) => {

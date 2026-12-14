@@ -35,6 +35,14 @@ public class SessionController {
         return tasks.trainMeasured(sessionId, masterToken);
     }
 
+    @GetMapping("/{sessionId}/schedule/decisions")
+    public List<Wire.ScheduleDecisionView> decisions(
+            @PathVariable String sessionId,
+            @RequestHeader(value = "X-Master-Token", required = false) String masterToken
+    ) {
+        return tasks.decisionHistory(sessionId, masterToken);
+    }
+
     public SessionController(SessionService sessions, TaskService tasks) {
         this.sessions = sessions;
         this.tasks = tasks;

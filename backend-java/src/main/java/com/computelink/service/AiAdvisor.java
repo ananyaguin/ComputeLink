@@ -109,7 +109,8 @@ public class AiAdvisor {
             int units,
             int benchmarkIters,
             boolean otherAvailable,
-            int inflight
+            int inflight,
+            List<Map<String, Object>> history
     ) {
         try {
             Map<String, Object> body = new LinkedHashMap<>();
@@ -127,7 +128,7 @@ public class AiAdvisor {
                     "status", "PENDING",
                     "units", units
             )));
-            body.put("history", List.of());
+            body.put("history", history == null ? List.of() : history);
             body.put("benchmark_iters", benchmarkIters);
             HttpRequest request = post("/v1/allocate/recommend", json.writeValueAsString(body), Duration.ofMillis(300)).build();
             HttpResponse<String> response = http.send(request, HttpResponse.BodyHandlers.ofString());
@@ -178,13 +179,14 @@ public class AiAdvisor {
                 return new Advice(
                         true,
                         true,
-                        "AI recommended another available worker at " + theirs + " ms versus " + mine + " ms, so this claim waits."
+                        "AI recommended another available worker at " + theirs + " ms versus " + mine + " ms, so this claim waits.",
+                        predicted
                 );
             }
             String waiting = recommended != null && !recommended.equals(workerId)
                     ? " No other available worker is in the session, so this worker takes the oldest task."
                     : "";
-            return new Advice(true, false, "AI predicted " + predicted + " ms for this worker." + waiting);
+            return new Advice(true, false, "AI predicted " + predicted + " ms for this worker." + waiting, predicted);
         } catch (Exception exception) {
             return Advice.fallback("Prediction response was not usable.");
         }
@@ -221,9 +223,13 @@ public class AiAdvisor {
         return node.doubleValue();
     }
 
-    public record Advice(boolean usable, boolean withhold, String reason) {
+    public record Advice(boolean usable, boolean withhold, String reason, Double predictedMs) {
         static Advice fallback(String reason) {
-            return new Advice(false, false, reason);
+            return new Advice(false, false, reason, null);
+        }
+
+        public Advice(boolean usable, boolean withhold, String reason) {
+            this(usable, withhold, reason, null);
         }
     }
 }

@@ -11,6 +11,15 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class ScheduleDecisionTest {
 
     @Test
+    void normalizeAcceptsRoundRobinAndAi() {
+        assertEquals("eager", Schedule.normalize("eager"));
+        assertEquals("rule", Schedule.normalize("rule"));
+        assertEquals("ai", Schedule.normalize("ai"));
+        assertEquals("round_robin", Schedule.normalize("round_robin"));
+        assertEquals("eager", Schedule.normalize("mystery"));
+    }
+
+    @Test
     void ruleUsesTheStoredBenchmarkAndStaysUnderAMillisecond() {
         assertEquals("oldest", Schedule.ruleOrder(null));
         assertEquals("smallest", Schedule.ruleOrder(500.0));
@@ -29,7 +38,7 @@ class ScheduleDecisionTest {
         AiAdvisor advisor = new AiAdvisor(new ObjectMapper(), "http://127.0.0.1:9", "", "ai");
         Worker worker = new Worker();
         worker.setId("worker-1");
-        AiAdvisor.Advice down = advisor.advise(worker, java.util.List.of(), "task-1", "hash_chain", 10, 200_000, false, 0);
+        AiAdvisor.Advice down = advisor.advise(worker, java.util.List.of(), "task-1", "hash_chain", 10, 200_000, false, 0, java.util.List.of());
         assertFalse(down.usable());
         assertTrue(down.reason().contains("unavailable"));
 

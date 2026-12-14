@@ -42,15 +42,20 @@ export function Fleet({ data, now }: PanelProps) {
             <dl className="mt-3 grid grid-cols-2 gap-x-3 gap-y-2 text-sm">
               <Fact label="Device" value={worker.device_type} />
               <Fact label="Browser" value={worker.browser || "—"} />
-              <Fact label="CPU cores hint" value={worker.hardware_concurrency == null ? "not reported" : String(worker.hardware_concurrency)} />
+              <Fact label="Logical processors" value={worker.hardware_concurrency == null ? "not reported" : String(worker.hardware_concurrency)} />
               <Fact label="Memory hint" value={memory(worker)} />
-              <Fact label="WebGPU" value={worker.gpu_available ? "Reported by this browser" : "Not reported"} />
-              <Fact label="Benchmark" value={formatMs(worker.benchmark_ms)} />
+              <Fact label="Memory source" value={worker.device_memory_gb == null ? "unavailable" : "navigator.deviceMemory (coarse)"} />
+              <Fact label="WebGPU" value={worker.gpu_available ? "Adapter reported by this browser" : "Not reported"} />
+              <Fact label="CPU benchmark" value={formatMs(worker.benchmark_ms)} />
+              <Fact label="Last task speed" value={formatMs(worker.last_task_ms)} />
               <Fact label="Last heartbeat" value={ago(worker.last_seen_at, now)} />
+              <Fact label="Connection" value={worker.socket_connected ? "socket open" : "socket closed"} />
               <Fact label="Current tasks" value={String(assigned)} />
               <Fact label="Completed tasks" value={String(completed)} />
             </dl>
-            <p className="mt-3 text-xs text-muted">Core and memory figures are browser capability hints, not utilization or free RAM.</p>
+            <p className="mt-3 text-xs text-muted">
+              Core and memory figures are browser capability hints, not utilization or free RAM. WebGPU availability is not proof of GPU execution.
+            </p>
             <div className="mt-3 flex gap-2">
               <Button tone="ghost" onClick={() => setOpenId(open ? null : worker.id)}>
                 {open ? "Hide details" : "View details"}

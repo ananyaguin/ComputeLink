@@ -246,6 +246,24 @@ export const api = {
     request<Task>(`/api/tasks/${taskId}/requeue`, { method: "POST", ...master(token) }),
   recover: (sessionId: string, token: string) =>
     request<RecoverAck>(`/api/sessions/${sessionId}/recover`, { method: "POST", ...master(token) }),
+  trainSchedule: (sessionId: string, token: string) =>
+    request<Record<string, unknown>>(`/api/sessions/${sessionId}/schedule/train`, {
+      method: "POST",
+      ...master(token),
+    }),
+  scheduleDecisions: (sessionId: string, token: string) =>
+    request<
+      {
+        id: string;
+        task_id: string;
+        worker_id: string;
+        mode: string;
+        decision: string;
+        reason: string;
+        predicted_ms: number | null;
+        created_at: string;
+      }[]
+    >(`/api/sessions/${sessionId}/schedule/decisions`, master(token)),
   invitation: (token: string) => request<JoinInfo>(`/api/invitations/${encodeURIComponent(token)}`),
   joinInfo: (sessionId: string, token: string) =>
     request<JoinInfo>(`/api/sessions/${sessionId}/join-info`, {

@@ -7,7 +7,7 @@ public final class Schedule {
     }
 
     public static String normalize(String mode) {
-        if ("rule".equals(mode) || "ai".equals(mode)) {
+        if ("rule".equals(mode) || "ai".equals(mode) || "round_robin".equals(mode)) {
             return mode;
         }
         return "eager";

@@ -37,6 +37,15 @@ public class TaskCheckpoint {
     @Column(name = "state_hash", nullable = false, length = 64)
     private String stateHash;
 
+    @Column(name = "checkpoint_version", nullable = false)
+    private int checkpointVersion = 1;
+
+    @Column(name = "attempt_id", length = 32)
+    private String attemptId;
+
+    @Column(name = "previous_id", length = 32)
+    private String previousId;
+
     @Column(name = "created_at", nullable = false)
     private LocalDateTime createdAt;
 
@@ -94,6 +103,30 @@ public class TaskCheckpoint {
 
     public void setStateHash(String stateHash) {
         this.stateHash = stateHash;
+    }
+
+    public int getCheckpointVersion() {
+        return checkpointVersion;
+    }
+
+    public void setCheckpointVersion(int checkpointVersion) {
+        this.checkpointVersion = checkpointVersion;
+    }
+
+    public String getAttemptId() {
+        return attemptId;
+    }
+
+    public void setAttemptId(String attemptId) {
+        this.attemptId = attemptId;
+    }
+
+    public String getPreviousId() {
+        return previousId;
+    }
+
+    public void setPreviousId(String previousId) {
+        this.previousId = previousId;
     }
 
     public LocalDateTime getCreatedAt() {

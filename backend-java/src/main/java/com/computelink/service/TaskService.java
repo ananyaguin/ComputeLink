@@ -3,6 +3,7 @@ package com.computelink.service;
 import com.computelink.compute.TileMath;
 import com.computelink.domain.EventLog;
 import com.computelink.domain.Job;
+import com.computelink.domain.ScheduleDecision;
 import com.computelink.domain.ScheduleObservation;
 import com.computelink.domain.Session;
 import com.computelink.domain.Settings;
@@ -15,6 +16,7 @@ import com.computelink.domain.WorkerTelemetry;
 import com.computelink.dto.Wire;
 import com.computelink.repository.EventLogRepository;
 import com.computelink.repository.JobRepository;
+import com.computelink.repository.ScheduleDecisionRepository;
 import com.computelink.repository.ScheduleObservationRepository;
 import com.computelink.repository.TaskCheckpointRepository;
 import com.computelink.repository.TaskAttemptRepository;
@@ -59,6 +61,7 @@ public class TaskService {
     private final EventLogRepository eventLogs;
     private final TaskCheckpointRepository checkpoints;
     private final ScheduleObservationRepository observations;
+    private final ScheduleDecisionRepository decisions;
     private final ObjectMapper json;
     private final ReviewService reviews;
 
@@ -73,6 +76,7 @@ public class TaskService {
             EventLogRepository eventLogs,
             TaskCheckpointRepository checkpoints,
             ScheduleObservationRepository observations,
+            ScheduleDecisionRepository decisions,
             ObjectMapper json,
             AiAdvisor advisor,
             ReviewService reviews
@@ -81,6 +85,7 @@ public class TaskService {
         this.advisor = advisor;
         this.checkpoints = checkpoints;
         this.observations = observations;
+        this.decisions = decisions;
         this.tasks = tasks;
         this.attempts = attempts;
         this.results = results;
@@ -208,9 +213,27 @@ public class TaskService {
         String mode = advisor.mode();
         String order = "oldest";
         String why = "Eager claim assigns the oldest pending task to the worker that asks.";
+        String decision = "eager";
+        Double predictedMs = null;
         if ("rule".equals(mode) || "ai".equals(mode)) {
             order = Schedule.ruleOrder(worker.getBenchmarkMs());
             why = Schedule.ruleReason(worker.getBenchmarkMs());
+            decision = "rule".equals(mode) ? "rule" : "deterministic-fallback";
+        }
+        if ("round_robin".equals(mode)) {
+            List<Worker> sessionWorkers = workers.findBySession_IdOrderByJoinedAtAsc(session.getId());
+            long mine = completedAttempts(worker.getId());
+            boolean peerBehind = sessionWorkers.stream().anyMatch(other ->
+                    !other.getId().equals(worker.getId())
+                            && AiAdvisor.available(other)
+                            && completedAttempts(other.getId()) < mine);
+            if (peerBehind) {
+                kit.log(session, "schedule.withheld", "strategy=round_robin; another available worker has fewer completed tasks");
+                kit.publish(session.getId(), "tasks");
+                return new Wire.ClaimView(null);
+            }
+            why = "Round-robin keeps this claim because no available peer has fewer completed tasks.";
+            decision = "round-robin";
         }
         if ("ai".equals(mode)) {
             Task hinted = tasks.findFirstByJob_Session_IdAndStatusInOrderByCreatedAtAscStartUnitAsc(
@@ -230,7 +253,8 @@ public class TaskService {
                         hinted.getEndUnit() - hinted.getStartUnit(),
                         prefs.getBenchmarkIters(),
                         otherAvailable,
-                        held
+                        held,
+                        measuredHistory(session.getId(), hinted.getJob().getKind())
                 );
                 if (advice.usable() && advice.withhold()) {
                     kit.log(session, "schedule.withheld", "strategy=ai; " + advice.reason());
@@ -240,8 +264,11 @@ public class TaskService {
                 if (advice.usable()) {
                     order = "oldest";
                     why = advice.reason();
+                    decision = "ai-assisted";
+                    predictedMs = advice.predictedMs();
                 } else {
                     why = advice.reason() + " " + why;
+                    decision = "deterministic-fallback";
                 }
             }
         }
@@ -285,10 +312,11 @@ public class TaskService {
             job.setStatus(Job.RUNNING);
         }
         boolean again = task.getAttemptNumber() > 1;
+        recordDecision(session, task, worker, mode, decision, why, predictedMs, now);
         kit.log(
                 session,
                 again ? "task.reassigned" : "task.assigned",
-                "strategy=" + mode + "; " + why
+                "strategy=" + mode + "; decision=" + decision + "; " + why
         );
         kit.publish(session.getId(), "tasks");
         log.info("claim session={} task={} ms={}", session.getId(), task.getId().substring(0, 8), (System.nanoTime() - started) / 1_000_000);
@@ -492,6 +520,7 @@ public class TaskService {
         if (request.sum() != expected) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, checkpointMismatch(job.getKind()));
         }
+        TaskCheckpoint previous = checkpoints.findFirstByTask_IdOrderByCreatedAtDesc(task.getId()).orElse(null);
         TaskCheckpoint stored = new TaskCheckpoint();
         stored.setId(kit.newId());
         stored.setTask(task);
@@ -500,9 +529,17 @@ public class TaskService {
         stored.setStep(request.step());
         stored.setSumValue(expected);
         stored.setStateHash(kit.sha256(task.getStartUnit() + ":" + request.step() + ":" + expected));
+        stored.setCheckpointVersion(previous == null ? 1 : previous.getCheckpointVersion() + 1);
+        stored.setAttemptId(request.attemptId());
+        stored.setPreviousId(previous == null ? null : previous.getId());
         stored.setCreatedAt(now);
         checkpoints.save(stored);
-        kit.log(job.getSession(), "checkpoint.saved", "Checkpoint saved for task " + task.getId().substring(0, 8));
+        kit.log(
+                job.getSession(),
+                "checkpoint.saved",
+                "Checkpoint v" + stored.getCheckpointVersion() + " saved for task " + task.getId().substring(0, 8)
+                        + " at step " + request.step()
+        );
     }
 
     private long expectedCheckpoint(Job job, Task task, int step) {
@@ -977,6 +1014,88 @@ public class TaskService {
         row.setSuccess(success);
         row.setCreatedAt(now);
         observations.save(row);
+        markStraggler(job.getSession(), task, worker, elapsedMs);
+    }
+
+    private void markStraggler(Session session, Task task, Worker worker, double elapsedMs) {
+        List<ScheduleDecision> recent = decisions.findBySession_IdOrderByCreatedAtDesc(session.getId());
+        for (ScheduleDecision decision : recent) {
+            if (!task.getId().equals(decision.getTaskId()) || !worker.getId().equals(decision.getWorkerId())) {
+                continue;
+            }
+            if (decision.getPredictedMs() != null && decision.getPredictedMs() > 0 && elapsedMs > decision.getPredictedMs() * 2.5) {
+                kit.log(
+                        session,
+                        "schedule.straggler",
+                        "Task " + task.getId().substring(0, 8) + " took " + Math.round(elapsedMs)
+                                + " ms versus predicted " + Math.round(decision.getPredictedMs()) + " ms"
+                );
+            }
+            break;
+        }
+    }
+
+    private void recordDecision(
+            Session session,
+            Task task,
+            Worker worker,
+            String mode,
+            String decision,
+            String reason,
+            Double predictedMs,
+            LocalDateTime now
+    ) {
+        ScheduleDecision row = new ScheduleDecision();
+        row.setId(kit.newId());
+        row.setSession(session);
+        row.setTaskId(task.getId());
+        row.setWorkerId(worker.getId());
+        row.setMode(mode);
+        row.setDecision(decision);
+        row.setReason(reason == null ? "" : reason.substring(0, Math.min(500, reason.length())));
+        row.setPredictedMs(predictedMs);
+        row.setCreatedAt(now);
+        decisions.save(row);
+    }
+
+    private List<Map<String, Object>> measuredHistory(String sessionId, String kind) {
+        List<Map<String, Object>> history = new ArrayList<>();
+        for (ScheduleObservation row : observations.findBySession_IdOrderByCreatedAtAsc(sessionId)) {
+            if (kind != null && !kind.equals(row.getKind())) {
+                continue;
+            }
+            if (!row.isSuccess()) {
+                continue;
+            }
+            Map<String, Object> item = new LinkedHashMap<>();
+            item.put("worker_id", row.getWorkerId());
+            item.put("kind", row.getKind());
+            item.put("complexity", row.getUnits());
+            item.put("elapsed_ms", row.getElapsedMs());
+            history.add(item);
+            if (history.size() >= 64) {
+                break;
+            }
+        }
+        return history;
+    }
+
+    @Transactional(readOnly = true)
+    public List<Wire.ScheduleDecisionView> decisionHistory(String sessionId, String masterToken) {
+        kit.requireMaster(sessionId, masterToken);
+        return decisions.findBySession_IdOrderByCreatedAtDesc(sessionId).stream()
+                .limit(100)
+                .map(row -> new Wire.ScheduleDecisionView(
+                        row.getId(),
+                        row.getTaskId(),
+                        row.getWorkerId(),
+                        row.getMode(),
+                        row.getDecision(),
+                        row.getReason(),
+                        row.getPredictedMs(),
+                        kit.iso(row.getCreatedAt())
+                ))
+                .toList();
     }
 
     @Transactional(readOnly = true)

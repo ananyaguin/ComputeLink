@@ -3,6 +3,7 @@ import { api } from "../api";
 import { CLOSED_PAGE, headlineLabel, type Headline } from "../contributor";
 import { formatMs, shortId } from "../format";
 import type { DeviceInfo } from "../device";
+import { pendingResultCount } from "../offline";
 import { sessionLabel } from "../status";
 import type { WorkerCreds } from "../storage";
 import type {
@@ -82,6 +83,23 @@ export function ContributorWorkspace(props: {
   const [draft, setDraft] = useState("");
   const [notesText, setNotesText] = useState("");
   const [busy, setBusy] = useState(false);
+  const [pendingOffline, setPendingOffline] = useState(0);
+
+  useEffect(() => {
+    let alive = true;
+    void pendingResultCount().then((count) => {
+      if (alive) setPendingOffline(count);
+    });
+    const offlineTimer = window.setInterval(() => {
+      void pendingResultCount().then((count) => {
+        if (alive) setPendingOffline(count);
+      });
+    }, 4000);
+    return () => {
+      alive = false;
+      window.clearInterval(offlineTimer);
+    };
+  }, [props.completed, props.online, props.current?.task_id]);
 
   useEffect(() => {
     let alive = true;
@@ -191,6 +209,11 @@ export function ContributorWorkspace(props: {
             </span>
             <span className="rounded-full border border-line bg-elevated/60 px-2.5 py-1 text-muted">{props.connection}</span>
             <span className="rounded-full border border-line bg-elevated/60 px-2.5 py-1 text-muted">{props.online ? "Online" : "Offline"}</span>
+            {pendingOffline > 0 ? (
+              <span className="rounded-full border border-warn/40 bg-elevated/60 px-2.5 py-1 text-warn">
+                {pendingOffline} pending sync
+              </span>
+            ) : null}
           </div>
         </header>
         <div className="page-enter">
@@ -430,14 +453,29 @@ export function ContributorWorkspace(props: {
               <summary className="cursor-pointer text-base font-semibold">Advanced Device Diagnostics</summary>
               <dl className="mt-4 grid gap-3 text-sm sm:grid-cols-2">
                 <Diag label="Logical processors" value={props.device.hardware_concurrency == null ? "Unavailable" : String(props.device.hardware_concurrency)} source="Browser reported" />
-                <Diag label="Device memory estimate" value={props.device.device_memory_gb == null ? "Unavailable" : `${props.device.device_memory_gb} GB`} source="Browser reported estimate" />
-                <Diag label="GPU / WebGPU" value={"gpu" in navigator ? "Available in this browser" : "Unavailable"} source="Browser API" />
+                <Diag
+                  label="Device memory estimate"
+                  value={props.device.device_memory_gb == null ? "Unavailable" : `${props.device.device_memory_gb} GB`}
+                  source={props.device.memory_source === "deviceMemory" ? "navigator.deviceMemory (coarse)" : "Unavailable"}
+                />
+                <Diag
+                  label="JS heap"
+                  value={props.device.js_heap_mb == null ? "Unavailable" : `${props.device.js_heap_mb} MB`}
+                  source="performance.memory when supported"
+                />
+                <Diag
+                  label="GPU / WebGPU"
+                  value={props.device.gpu_available ? props.device.gpu_adapter ?? "Adapter available" : "Unavailable"}
+                  source="navigator.gpu adapter probe"
+                />
                 <Diag label="Browser" value={props.device.browser || props.creds.browser || "Unavailable"} source="Browser reported" />
                 <Diag label="Platform estimate" value={props.device.device_type} source="Estimated" />
-                <Diag label="Worker connection" value={props.connection} source="Measured" />
+                <Diag label="Worker connection" value={props.connection} source="Measured via coordinator" />
                 <Diag label="Benchmark" value={props.benchmarkMs == null ? "Unavailable" : formatMs(props.benchmarkMs)} source="Measured" />
                 <Diag label="Last heartbeat" value={props.heartbeatAt || "Unavailable"} source="Measured" />
+                <Diag label="Pending offline results" value={String(pendingOffline)} source="IndexedDB outbox" />
               </dl>
+              <p className="mt-3 text-xs text-muted">{props.device.logical_processors_note}</p>
             </details>
           </section>
         ) : null}

@@ -35,6 +35,7 @@ public class ContributionService {
     private final WorkerRepository workerRows;
     private final SessionMemberRepository members;
     private final ReviewService reviews;
+    private final AiAdvisor advisor;
 
     public ContributionService(
             CoordinatorKit kit,
@@ -45,7 +46,8 @@ public class ContributionService {
             TaskRepository tasks,
             WorkerRepository workerRows,
             SessionMemberRepository members,
-            ReviewService reviews
+            ReviewService reviews,
+            AiAdvisor advisor
     ) {
         this.kit = kit;
         this.accounts = accounts;
@@ -56,6 +58,7 @@ public class ContributionService {
         this.workerRows = workerRows;
         this.members = members;
         this.reviews = reviews;
+        this.advisor = advisor;
     }
 
     public List<Wire.WorkloadView> catalog() {
@@ -224,6 +227,13 @@ public class ContributionService {
                     "",
                     "java-fallback"
             );
+        }
+        int units = Math.max(1, job.getChunkSize());
+        if (blocked == null && !Workloads.HUMAN.equals(job.getWorkMode())) {
+            Wire.AssessmentView fromAi = advisor.assessDevice(worker, job.getKind(), units);
+            if (fromAi != null) {
+                return fromAi;
+            }
         }
         boolean suitable = blocked == null;
         String size = Workloads.HUMAN.equals(job.getWorkMode())

@@ -42,7 +42,12 @@ public final class Wire {
             @Size(max = 300) String userAgent,
             @Size(max = 40) String browser,
             @Size(max = 16) String deviceType,
-            Boolean gpuAvailable
+            Boolean gpuAvailable,
+            @DecimalMin("0") @DecimalMax("65536") Double jsHeapMb,
+            @Size(max = 120) String gpuAdapter,
+            @DecimalMin("0") @DecimalMax("120000") Double coordinatorRttMs,
+            @Min(1) @Max(100) Integer profileVersion,
+            @DecimalMin("0") @DecimalMax("120000") Double gpuBenchmarkMs
     ) {
     }
 
@@ -440,6 +445,18 @@ public final class Wire {
             String durationNote,
             String warning,
             String source
+    ) {
+    }
+
+    public record ScheduleDecisionView(
+            String id,
+            String taskId,
+            String workerId,
+            String mode,
+            String decision,
+            String reason,
+            Double predictedMs,
+            String createdAt
     ) {
     }
 

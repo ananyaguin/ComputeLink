@@ -15,8 +15,12 @@ export function Recovery({ data, now, masterToken, reload, reportError }: PanelP
   const requeued = data.tasks.filter((task) => task.status === "REQUEUED");
   const failed = data.tasks.filter((task) => task.status === "FAILED");
   const timeline = data.events.filter((event) =>
-    /requeue|offline|failed|expired|reject|recover|disconnect/i.test(`${event.kind} ${event.message}`),
+    /requeue|offline|failed|expired|reject|recover|disconnect|checkpoint|straggler|reassign/i.test(
+      `${event.kind} ${event.message}`,
+    ),
   );
+  const checkpoints = data.events.filter((event) => event.kind === "checkpoint.saved");
+  const reassignments = data.events.filter((event) => event.kind === "task.reassigned");
   const actionable = data.tasks.filter((task) => task.status === "FAILED" || task.status === "ASSIGNED" || task.status === "RUNNING");
 
   async function run(name: string, action: () => Promise<void>) {
@@ -89,6 +93,30 @@ export function Recovery({ data, now, masterToken, reload, reportError }: PanelP
           </Button>
         </div>
       </Card>
+      <Card title="Checkpoint and handoff">
+        <p className="text-sm text-muted">
+          Hash chain and sum of squares persist validated intermediate state. Mandelbrot stores a row checksum for integrity but restarts the tile on reclaim. Reassignment events show when unfinished work moves to another worker.
+        </p>
+        <dl className="mt-3 grid gap-3 sm:grid-cols-2 text-sm">
+          <div>
+            <dt className="text-xs text-muted">Checkpoints saved</dt>
+            <dd className="mt-1 text-xl font-semibold tabular-nums">{checkpoints.length}</dd>
+          </div>
+          <div>
+            <dt className="text-xs text-muted">Reassignments</dt>
+            <dd className="mt-1 text-xl font-semibold tabular-nums">{reassignments.length}</dd>
+          </div>
+        </dl>
+        {reassignments.length > 0 ? (
+          <ul className="mt-3 space-y-2 text-sm text-muted">
+            {reassignments.slice(0, 6).map((event) => (
+              <li key={event.id}>
+                {ago(event.created_at, now)} · {event.message}
+              </li>
+            ))}
+          </ul>
+        ) : null}
+      </Card>
       <Card title="Recovery timeline">
         {timeline.length === 0 ? (
           <p className="text-sm text-muted">No recovery events yet.</p>
@@ -98,7 +126,9 @@ export function Recovery({ data, now, masterToken, reload, reportError }: PanelP
               <li key={event.id} className="relative text-sm">
                 <span className="absolute -left-[21px] top-1.5 h-2 w-2 rounded-full bg-accent" />
                 <time className="text-xs text-muted">{ago(event.created_at, now)}</time>
-                <p className={event.level === "warn" ? "text-warn" : ""}>{event.message}</p>
+                <p className={event.level === "warn" ? "text-warn" : ""}>
+                  <span className="font-mono text-xs text-muted">{event.kind}</span> · {event.message}
+                </p>
               </li>
             ))}
           </ol>

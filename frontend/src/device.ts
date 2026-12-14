@@ -5,7 +5,13 @@ export type DeviceInfo = {
   browser: string;
   device_type: "desktop" | "mobile" | "tablet";
   gpu_available: boolean;
+  gpu_adapter: string | null;
+  js_heap_mb: number | null;
+  memory_source: "deviceMemory" | "performance.memory" | "unavailable";
+  logical_processors_note: string;
 };
+
+type PerfMemory = { usedJSHeapSize?: number; jsHeapSizeLimit?: number };
 
 export function readDevice(): DeviceInfo {
   const ua = navigator.userAgent.slice(0, 300);
@@ -21,12 +27,63 @@ export function readDevice(): DeviceInfo {
   else if (ua.includes("Safari/")) browser = "Safari";
 
   const cores = navigator.hardwareConcurrency;
+  const deviceMemory = typeof nav.deviceMemory === "number" ? nav.deviceMemory : null;
+  const heap = readJsHeapMb();
+  let memory_source: DeviceInfo["memory_source"] = "unavailable";
+  if (deviceMemory != null) memory_source = "deviceMemory";
+  else if (heap != null) memory_source = "performance.memory";
+
   return {
     hardware_concurrency: typeof cores === "number" && cores > 0 ? cores : null,
-    device_memory_gb: typeof nav.deviceMemory === "number" ? nav.deviceMemory : null,
+    device_memory_gb: deviceMemory,
     user_agent: ua,
     browser,
     device_type,
     gpu_available: "gpu" in navigator,
+    gpu_adapter: null,
+    js_heap_mb: heap,
+    memory_source,
+    logical_processors_note:
+      "navigator.hardwareConcurrency reports logical processors, not guaranteed physical cores.",
+  };
+}
+
+function readJsHeapMb(): number | null {
+  const memory = (performance as Performance & { memory?: PerfMemory }).memory;
+  if (!memory || typeof memory.usedJSHeapSize !== "number") return null;
+  return Math.round((memory.usedJSHeapSize / (1024 * 1024)) * 10) / 10;
+}
+
+/** Probe WebGPU adapter. Availability alone is not proof of GPU utilization. */
+export async function probeGpu(): Promise<{ available: boolean; adapter: string | null }> {
+  const gpu = (navigator as Navigator & {
+    gpu?: { requestAdapter: () => Promise<{ requestAdapterInfo?: () => Promise<{ vendor?: string; architecture?: string; device?: string }> } | null> };
+  }).gpu;
+  if (!gpu) return { available: false, adapter: null };
+  try {
+    const adapter = await gpu.requestAdapter();
+    if (!adapter) return { available: false, adapter: null };
+    let label = "adapter";
+    try {
+      const info = adapter.requestAdapterInfo ? await adapter.requestAdapterInfo() : null;
+      if (info) {
+        label = [info.vendor, info.architecture, info.device].filter(Boolean).join(" ").slice(0, 120) || "adapter";
+      }
+    } catch {
+      label = "adapter";
+    }
+    return { available: true, adapter: label };
+  } catch {
+    return { available: false, adapter: null };
+  }
+}
+
+export async function assessDevice(): Promise<DeviceInfo> {
+  const base = readDevice();
+  const gpu = await probeGpu();
+  return {
+    ...base,
+    gpu_available: gpu.available,
+    gpu_adapter: gpu.adapter,
   };
 }

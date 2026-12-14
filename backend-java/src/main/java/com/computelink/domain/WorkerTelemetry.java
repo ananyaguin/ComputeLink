@@ -47,6 +47,21 @@ public class WorkerTelemetry {
     @Column(nullable = false, length = 40)
     private String note = "";
 
+    @Column(name = "js_heap_mb")
+    private Double jsHeapMb;
+
+    @Column(name = "gpu_adapter", length = 120)
+    private String gpuAdapter;
+
+    @Column(name = "coordinator_rtt_ms")
+    private Double coordinatorRttMs;
+
+    @Column(name = "profile_version", nullable = false)
+    private int profileVersion = 1;
+
+    @Column(name = "gpu_benchmark_ms")
+    private Double gpuBenchmarkMs;
+
     @Column(name = "recorded_at", nullable = false)
     private LocalDateTime recordedAt;
 
@@ -127,6 +142,46 @@ public class WorkerTelemetry {
 
     public void setNote(String note) {
         this.note = note;
+    }
+
+    public Double getJsHeapMb() {
+        return jsHeapMb;
+    }
+
+    public void setJsHeapMb(Double jsHeapMb) {
+        this.jsHeapMb = jsHeapMb;
+    }
+
+    public String getGpuAdapter() {
+        return gpuAdapter;
+    }
+
+    public void setGpuAdapter(String gpuAdapter) {
+        this.gpuAdapter = gpuAdapter;
+    }
+
+    public Double getCoordinatorRttMs() {
+        return coordinatorRttMs;
+    }
+
+    public void setCoordinatorRttMs(Double coordinatorRttMs) {
+        this.coordinatorRttMs = coordinatorRttMs;
+    }
+
+    public int getProfileVersion() {
+        return profileVersion;
+    }
+
+    public void setProfileVersion(int profileVersion) {
+        this.profileVersion = profileVersion;
+    }
+
+    public Double getGpuBenchmarkMs() {
+        return gpuBenchmarkMs;
+    }
+
+    public void setGpuBenchmarkMs(Double gpuBenchmarkMs) {
+        this.gpuBenchmarkMs = gpuBenchmarkMs;
     }
 
     public LocalDateTime getRecordedAt() {

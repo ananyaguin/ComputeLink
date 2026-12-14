@@ -10,6 +10,7 @@ vi.mock("../socket", () => ({
 
 vi.mock("../offline", () => ({
   drainResults: vi.fn(async () => 0),
+  pendingResultCount: vi.fn(async () => 0),
   queueResult: vi.fn(async () => undefined),
   saveCheckpoint: vi.fn(async () => undefined),
   loadCheckpoint: vi.fn(async () => null),

@@ -9,7 +9,7 @@ import {
   resumeFrom,
   workState,
 } from "../contributor";
-import { readDevice, type DeviceInfo } from "../device";
+import { assessDevice, readDevice, type DeviceInfo } from "../device";
 import { formatMs, shortId } from "../format";
 import { clearCheckpoint, drainResults, loadCheckpoint, queueResult, saveCheckpoint, syncCheckpoint } from "../offline";
 import { Cancelled, runHashChain, runMandelbrot, runSumSquares } from "../runTask";
@@ -62,6 +62,7 @@ export function Join({ sessionId: routeSessionId, token }: { sessionId: string; 
   const [current, setCurrent] = useState<ClaimedTask | null>(null);
   const [fraction, setFraction] = useState(0);
   const [benchmarkMs, setBenchmarkMs] = useState<number | null>(null);
+  const [device, setDevice] = useState<DeviceInfo>(() => readDevice());
   const [completed, setCompleted] = useState(0);
   const [offers, setOffers] = useState<Offer[]>([]);
   const [history, setHistory] = useState<WorkItem[]>([]);
@@ -504,9 +505,18 @@ export function Join({ sessionId: routeSessionId, token }: { sessionId: string; 
             const sample = await runHashChain({ start: 0, end: active.benchmarkIters, seed: 1 }, () => undefined);
             state.cancels.push(sample.cancel);
             const result = await sample.promise;
+            const probed = await assessDevice();
+            if (alive) setDevice(probed);
+            const rttStarted = performance.now();
             await api.capabilities(active.workerId, active.workerToken, {
               benchmark_ms: result.elapsed_ms,
-              gpu_available: "gpu" in navigator && loadWorkerPrefs().gpu,
+              gpu_available: probed.gpu_available && loadWorkerPrefs().gpu,
+              gpu_adapter: probed.gpu_adapter,
+              js_heap_mb: probed.js_heap_mb,
+              coordinator_rtt_ms: performance.now() - rttStarted,
+              profile_version: 1,
+              hardware_concurrency: probed.hardware_concurrency,
+              device_memory_gb: probed.device_memory_gb,
             });
             const saved = { ...active, benchmarkDone: true, benchmarkMs: result.elapsed_ms };
             saveWorker(saved);
@@ -720,7 +730,6 @@ export function Join({ sessionId: routeSessionId, token }: { sessionId: string; 
       heartbeatFailed,
     });
     const status = headline(workState(workerStatus, current != null), connection);
-    const device = readDevice();
     return (
       <ContributorWorkspace
         contributor={creds.displayName}
