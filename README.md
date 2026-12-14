@@ -383,6 +383,7 @@ Coordinator API docs: [http://127.0.0.1:8080/swagger-ui.html](http://127.0.0.1:8
 | `SWARM_FRONTEND_PORT` | `5173` | Port stored on the server-side join URL. The dashboard replaces it with the port the page is actually open on. |
 | `DB_HOST`, `DB_PORT`, `DB_NAME` | `localhost`, `3306`, `computelink_db` | MySQL connection for the Java coordinator. |
 | `DB_USERNAME`, `DB_PASSWORD` | none | Required. Never commit the real values. |
+| `DB_SSL_MODE` | `VERIFY_IDENTITY` | JDBC `sslMode`. Use `DISABLED` for local MySQL; leave default for TiDB Cloud. |
 | `COMPUTELINK_SCHEDULER` | `eager` | `eager`, `rule`, or `ai`. |
 | `COMPUTELINK_AI_URL` | `http://127.0.0.1:8001` | Prediction service. Used only in `ai` mode. |
 | `VITE_BACKEND_PORT` | `8080` | Port the browser uses for coordinator HTTP and WebSocket calls. |

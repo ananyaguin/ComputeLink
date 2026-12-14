@@ -83,7 +83,13 @@ services:
         sync: false
       - key: COMPUTELINK_CORS_ORIGINS
         sync: false
+      # Private Render MySQL has no TLS. TiDB Cloud: omit or set VERIFY_IDENTITY (app default).
+      - key: DB_SSL_MODE
+        value: DISABLED
+      # Legacy names retained; JDBC uses DB_SSL_MODE only.
       - key: DB_USE_SSL
+        value: "false"
+      - key: DB_REQUIRE_SSL
         value: "false"
 
   # --- Frontend (public HTTPS) ---

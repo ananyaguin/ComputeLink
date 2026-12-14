@@ -12,7 +12,10 @@ spring:
   jackson:
     property-naming-strategy: SNAKE_CASE
   datasource:
-    url: jdbc:mysql://${DB_HOST:localhost}:${DB_PORT:3306}/${DB_NAME:computelink_db}?allowPublicKeyRetrieval=true&useSSL=${DB_USE_SSL:false}&requireSSL=${DB_REQUIRE_SSL:false}&serverTimezone=UTC
+    # sslMode (Connector/J 8.0.13+): DISABLED | PREFERRED | REQUIRED | VERIFY_CA | VERIFY_IDENTITY.
+    # Production / TiDB Cloud default is VERIFY_IDENTITY (hostname + CA verification via the JVM trust store).
+    # Local MySQL without TLS must set DB_SSL_MODE=DISABLED. Do not pair sslMode with useSSL/requireSSL.
+    url: jdbc:mysql://${DB_HOST:localhost}:${DB_PORT:3306}/${DB_NAME:computelink_db}?allowPublicKeyRetrieval=true&sslMode=${DB_SSL_MODE:VERIFY_IDENTITY}&serverTimezone=UTC
     username: ${DB_USERNAME:}
     password: ${DB_PASSWORD:}
     hikari:

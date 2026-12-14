@@ -41,6 +41,7 @@ services:
       DB_NAME: computelink_db
       DB_USERNAME: computelink
       DB_PASSWORD: ${DB_PASSWORD:?set DB_PASSWORD}
+      DB_SSL_MODE: ${DB_SSL_MODE:-DISABLED}
       COMPUTELINK_AI_URL: http://ai:8001
       COMPUTELINK_AI_TOKEN: ${COMPUTELINK_AI_TOKEN:?set COMPUTELINK_AI_TOKEN}
     ports:

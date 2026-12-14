@@ -40,6 +40,9 @@ cp .env.example .env
 | `DB_NAME` | `computelink_db` | Database name |
 | `DB_USERNAME` | none | Required. Startup stops when this is blank. |
 | `DB_PASSWORD` | none | Required for a password-protected account. Never commit the real value. |
+| `DB_SSL_MODE` | `VERIFY_IDENTITY` | Connector/J `sslMode`. Use `DISABLED` for local MySQL without TLS; `VERIFY_IDENTITY` for TiDB Cloud / production. |
+| `DB_USE_SSL` | unused | Legacy name retained; not applied to the JDBC URL. |
+| `DB_REQUIRE_SSL` | unused | Legacy name retained; not applied to the JDBC URL. |
 
 Hibernate `ddl-auto` is `none`. Flyway creates the coordinator tables. JPA entities map those tables and do not change them. A failed MySQL connection stops startup. The process does not switch to SQLite or H2.
 

@@ -60,7 +60,7 @@ If you prefer Aiven / PlanetScale / Railway / RDS instead of Docker MySQL on Ren
 1. Create an external MySQL 8 instance.
 2. Remove `computelink-mysql` from the Blueprint (or leave it unused).
 3. Set Java `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USERNAME`, `DB_PASSWORD`.
-4. Set `DB_USE_SSL=true` if the provider requires TLS.
+4. For TiDB Cloud / managed TLS, set `DB_SSL_MODE=VERIFY_IDENTITY` (app default when unset). Local or private MySQL without TLS: `DB_SSL_MODE=DISABLED`. Legacy `DB_USE_SSL` / `DB_REQUIRE_SSL` are not used in the JDBC URL.
 
 ## Local compose (unchanged)
 
