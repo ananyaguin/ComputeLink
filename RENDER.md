@@ -1,84 +1,67 @@
-# ComputeLink on Render
+# ComputeLink on Render (free plan)
 
-Blueprint: [`render.yaml`](render.yaml)
+Blueprint: [`render.yaml`](render.yaml). Everything runs on free instances; the database is a free
+TiDB Cloud cluster (MySQL compatible).
 
 ## Services
 
 | Render name | Type | Role |
 | --- | --- | --- |
-| `computelink-frontend` | web (public HTTPS) | Nginx SPA + `/api` + `/ws` proxy |
-| `computelink-java` | private | Spring Boot coordinator + Flyway |
-| `computelink-ai` | private | FastAPI prediction service |
-| `computelink-mysql` | private + disk | MySQL 8.4 data at `/var/lib/mysql` |
-
-**Paid plan:** private services and disks usually need **Starter** (or higher). Do not create the Blueprint until you accept that cost.
-
-## Secrets to set in the Render dashboard (`sync: false`)
-
-| Variable | Service | Notes |
-| --- | --- | --- |
-| `MYSQL_USER` | mysql | Same as Java `DB_USERNAME` |
-| `MYSQL_PASSWORD` | mysql | Same as Java `DB_PASSWORD` |
-| `MYSQL_ROOT_PASSWORD` | mysql | Root only; keep private |
-| `DB_USERNAME` | java | Matches `MYSQL_USER` |
-| `DB_PASSWORD` | java | Matches `MYSQL_PASSWORD` |
-| `COMPUTELINK_AI_TOKEN` | java (+ optional AI) | Shared optional token |
-| `COMPUTELINK_PUBLIC_FRONTEND_URL` | java | `https://computelink-frontend-….onrender.com` after first deploy |
-| `COMPUTELINK_CORS_ORIGINS` | java | Same public origin (optional if patterns cover it) |
-
-Never put passwords in `VITE_*` build args.
-
-## Request flow
+| `computelink-frontend` | web, free | The site: Nginx SPA, proxies `/api` and `/ws` to Java over HTTPS |
+| `computelink-java` | web, free | Spring Boot coordinator + Flyway migrations |
+| `computelink-ai` | web, free | FastAPI prediction service, answers only callers with the shared token |
+| TiDB Cloud cluster | external, free | MySQL-compatible database over TLS |
 
 ```
 Browser --HTTPS--> computelink-frontend (nginx)
-                 |-- /api,/ws --> computelink-java:8080
-computelink-java --> computelink-mysql:3306
-computelink-java --> http://computelink-ai:8001
+                    |-- /api, /ws --HTTPS--> computelink-java
+computelink-java --TLS--> TiDB Cloud (port 4000)
+computelink-java --HTTPS + X-Ai-Token--> computelink-ai
 ```
 
-## Assets
+Free web services cannot receive private network traffic and cannot have disks, which is why the
+services talk over their public HTTPS addresses.
 
-Java writes uploads under `COMPUTELINK_ASSET_DIR=/var/computelink/assets` on a **5 GB disk**. Container filesystem alone is not durable.
+## What the free plan costs you
 
-## MySQL backup / restore
+- **Sleep:** a service with no traffic for 15 minutes stops; the next request wakes it in about a
+  minute. Open the site a minute before a demo.
+- **Hours:** free instances share 750 running hours a month per workspace. Sleeping services use none.
+- **Uploads are not kept:** assets are written to the Java container's disk and disappear when it
+  restarts or sleeps. Jobs and results in the database stay.
+- **Memory:** 512 MB per service.
 
-```bash
-# Backup (from a machine that can reach the private network, or a one-off job)
-mysqldump -h <mysql-host> -u "$MYSQL_USER" -p"$MYSQL_PASSWORD" computelink_db > backup.sql
+## Deploy
 
-# Restore
-mysql -h <mysql-host> -u "$MYSQL_USER" -p"$MYSQL_PASSWORD" computelink_db < backup.sql
-```
+1. **Database.** Create a free cluster on [TiDB Cloud](https://tidbcloud.com). Open **Connect**,
+   generate a password, and note host, port (4000) and user. Create the database
+   `computelink_db` (SQL editor: `CREATE DATABASE computelink_db;`).
+2. **Blueprint.** Render, New, Blueprint, choose this repo. Render reads `render.yaml` and asks for
+   `DB_HOST`, `DB_USERNAME`, `DB_PASSWORD` (from TiDB Cloud). Leave the URL variables empty for now.
+3. **Wait** for the three services to build (Java takes the longest).
+4. **Link them.** Each service's page shows its URL. Set, then save (each save redeploys):
+   - `computelink-java`: `COMPUTELINK_AI_URL` = the AI URL, `COMPUTELINK_PUBLIC_FRONTEND_URL` and
+     `COMPUTELINK_CORS_ORIGINS` = the frontend URL.
+   - `computelink-frontend`: `JAVA_ORIGIN` = the Java URL.
+5. **Check:** `https://<frontend>/api/health` returns the coordinator's health, and
+   `https://<ai>/v1/health` returns ok.
 
-Disk snapshots are not a substitute for logical dumps. Freeing or deleting the MySQL service **destroys** the disk unless you have an external backup.
-
-## Alternative: managed MySQL
-
-If you prefer Aiven / PlanetScale / Railway / RDS instead of Docker MySQL on Render:
-
-1. Create an external MySQL 8 instance.
-2. Remove `computelink-mysql` from the Blueprint (or leave it unused).
-3. Set Java `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USERNAME`, `DB_PASSWORD`.
-4. For TiDB Cloud / managed TLS, set `DB_SSL_MODE=VERIFY_IDENTITY` (app default when unset). Local or private MySQL without TLS: `DB_SSL_MODE=DISABLED`. Legacy `DB_USE_SSL` / `DB_REQUIRE_SSL` are not used in the JDBC URL.
+`COMPUTELINK_AI_TOKEN` is generated once by Render in the `computelink-shared` environment group and
+shared by Java and AI. Never put passwords in `VITE_*` build args.
 
 ## Local compose (unchanged)
 
-`compose.yml` still uses service name `coordinator` and `JAVA_UPSTREAM=coordinator:8080`.
+`compose.yml` still uses service name `coordinator`; the frontend image proxies to
+`http://$JAVA_UPSTREAM` (default `coordinator:8080`) when `JAVA_ORIGIN` is not set.
 
-## Blueprint validation notes
+## Paid alternative
 
-Validated against https://render.com/schema/render.yaml.json:
+Private MySQL, Java and AI services with disks (Starter plan) are in the Blueprint at commit
+`dec87fb`. They keep uploads and never sleep.
 
-- `dockerBuildArgs` is **not** a Blueprint field (`additionalProperties: false` on services). Vite defaults are in `frontend/Dockerfile` (`VITE_BACKEND_SAME_ORIGIN=1`).
-- `healthCheckPath` is **web services only** (Blueprint docs). Removed from private services.
-- Disks keep `name`, `mountPath`, and `sizeGB` (schema-required name + mountPath).
+## Backup / restore
 
-## Deploy order
-
-1. Push this repo to GitHub.
-2. Render → New → Blueprint → select repo → `render.yaml`.
-3. Fill secret env vars; approve Starter if prompted.
-4. Wait for mysql → java → ai → frontend.
-5. Copy the frontend HTTPS URL into Java `COMPUTELINK_PUBLIC_FRONTEND_URL` and redeploy Java (or update env and restart).
-6. Smoke-test join / claim / WebSocket / AI health.
+```bash
+mysqldump -h <tidb-host> -P 4000 -u "$DB_USERNAME" -p --ssl-mode=VERIFY_IDENTITY computelink_db > backup.sql
+mysql     -h <tidb-host> -P 4000 -u "$DB_USERNAME" -p --ssl-mode=VERIFY_IDENTITY computelink_db < backup.sql
+```
