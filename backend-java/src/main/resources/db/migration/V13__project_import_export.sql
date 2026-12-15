@@ -1,11 +1,11 @@
 -- Versioned project import packages and official work-unit progress.
 -- Owner-verified / imported units are separate from Java-validated task completion.
 
-ALTER TABLE jobs
-    ADD COLUMN imported_completed_units INT NOT NULL DEFAULT 0 AFTER completed_at,
-    ADD COLUMN require_owner_verification TINYINT(1) NOT NULL DEFAULT 0 AFTER imported_completed_units,
-    ADD COLUMN import_package_id CHAR(32) NULL AFTER require_owner_verification,
-    ADD COLUMN official_manifest_json LONGTEXT NULL AFTER import_package_id;
+-- One column per statement: TiDB cannot place a column AFTER one added in the same ALTER.
+ALTER TABLE jobs ADD COLUMN imported_completed_units INT NOT NULL DEFAULT 0 AFTER completed_at;
+ALTER TABLE jobs ADD COLUMN require_owner_verification TINYINT(1) NOT NULL DEFAULT 0 AFTER imported_completed_units;
+ALTER TABLE jobs ADD COLUMN import_package_id CHAR(32) NULL AFTER require_owner_verification;
+ALTER TABLE jobs ADD COLUMN official_manifest_json LONGTEXT NULL AFTER import_package_id;
 
 CREATE TABLE import_packages (
     id CHAR(32) NOT NULL,
