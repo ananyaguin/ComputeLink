@@ -434,6 +434,8 @@ export type Submission = {
   result_id: string;
   worker_id: string;
   worker_name: string;
+  contributor_user_id?: string | null;
+  contributor_email?: string | null;
   work_mode: string;
   kind: string;
   review_status: string;
@@ -443,6 +445,12 @@ export type Submission = {
   owner_notes: string;
   result_value: number | null;
   payload_preview: string;
+  attempt_number?: number | null;
+  task_start?: number | null;
+  task_end?: number | null;
+  elapsed_ms?: number | null;
+  checkpoint_step?: number | null;
+  checkpoint_sum?: number | null;
   created_at: string;
   reviewed_at: string | null;
   history: { id: string; action: string; note: string; actor_user_id: string | null; created_at: string }[];

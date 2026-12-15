@@ -6,6 +6,7 @@ import com.computelink.domain.ReviewAction;
 import com.computelink.domain.SessionMember;
 import com.computelink.domain.Submission;
 import com.computelink.domain.Task;
+import com.computelink.domain.TaskCheckpoint;
 import com.computelink.domain.TaskResult;
 import com.computelink.domain.User;
 import com.computelink.domain.Worker;
@@ -16,6 +17,7 @@ import com.computelink.repository.ProjectRepository;
 import com.computelink.repository.ReviewActionRepository;
 import com.computelink.repository.SessionMemberRepository;
 import com.computelink.repository.SubmissionRepository;
+import com.computelink.repository.TaskCheckpointRepository;
 import com.computelink.repository.TaskRepository;
 import com.computelink.repository.TaskResultRepository;
 import com.computelink.repository.WorkerRepository;
@@ -44,6 +46,7 @@ public class ReviewService {
     private final TaskRepository tasks;
     private final ProjectRepository projects;
     private final ProjectImportService projectImports;
+    private final TaskCheckpointRepository checkpoints;
 
     public ReviewService(
             CoordinatorKit kit,
@@ -57,7 +60,8 @@ public class ReviewService {
             SessionMemberRepository members,
             TaskRepository tasks,
             ProjectRepository projects,
-            ProjectImportService projectImports
+            ProjectImportService projectImports,
+            TaskCheckpointRepository checkpoints
     ) {
         this.kit = kit;
         this.accounts = accounts;
@@ -71,11 +75,17 @@ public class ReviewService {
         this.tasks = tasks;
         this.projects = projects;
         this.projectImports = projectImports;
+        this.checkpoints = checkpoints;
     }
 
     @Transactional
     public void recordValidatedResult(Task task, TaskAttemptLike attempt, Worker worker, Job job, TaskResult stored, String notes) {
         if (!stored.isValid()) {
+            return;
+        }
+        // Idempotent: same attempt/result must not create another review queue row.
+        if (submissions.findByAttemptId(attempt.id()).isPresent()
+                || submissions.findByResultId(stored.getId()).isPresent()) {
             return;
         }
         LocalDateTime now = kit.now();
@@ -98,10 +108,15 @@ public class ReviewService {
         projectImports.markAwaitingReview(job, task, stored.getId(), row.getId(), stored.getValue(), stored.getReason());
         writeAction(row.getId(), null, "submitted", "Contributor submitted a validated result.");
         notifyOwners(job.getSession().getId(), "submission.awaiting", "Submission awaiting review",
-                worker.getDisplayName() + " submitted task " + task.getId().substring(0, 8) + " for " + job.getName());
+                worker.getDisplayName() + " submitted task " + task.getId() + " for " + job.getName());
         notifyWorkerUser(worker, job.getSession().getId(), "work.submitted", "Work submitted",
                 "Your result for " + job.getName() + " is awaiting owner review.");
         kit.publish(job.getSession().getId(), "all");
+    }
+
+    @Transactional(readOnly = true)
+    public boolean hasSubmissionForAttempt(String attemptId) {
+        return attemptId != null && !attemptId.isBlank() && submissions.findByAttemptId(attemptId).isPresent();
     }
 
     @Transactional(readOnly = true)
@@ -282,7 +297,11 @@ public class ReviewService {
         Job job = jobs.findById(row.getJobId()).orElse(null);
         Worker worker = workers.findById(row.getWorkerId()).orElse(null);
         TaskResult result = results.findById(row.getResultId()).orElse(null);
-        String payload = result == null || result.getPayload() == null ? null : clip(result.getPayload(), 400);
+        Task task = tasks.findById(row.getTaskId()).orElse(null);
+        TaskCheckpoint checkpoint = checkpoints.findFirstByTask_IdOrderByCreatedAtDesc(row.getTaskId()).orElse(null);
+        SessionMember membership = members.findFirstByWorkerIdAndRemovedAtIsNull(row.getWorkerId()).orElse(null);
+        User account = membership == null ? null : membership.getUser();
+        String payload = result == null || result.getPayload() == null ? null : clip(result.getPayload(), 8_000);
         List<Wire.ReviewActionView> history = actions.findBySubmissionIdOrderByCreatedAtAsc(row.getId()).stream()
                 .map(item -> new Wire.ReviewActionView(item.getId(), item.getAction(), item.getNote(), item.getActorUserId(), kit.iso(item.getCreatedAt())))
                 .toList();
@@ -296,6 +315,8 @@ public class ReviewService {
                 row.getResultId(),
                 row.getWorkerId(),
                 worker == null ? "" : worker.getDisplayName(),
+                account == null ? null : account.getId(),
+                account == null ? null : account.getEmail(),
                 row.getWorkMode(),
                 job == null ? "" : job.getKind(),
                 row.getReviewStatus(),
@@ -305,6 +326,12 @@ public class ReviewService {
                 row.getOwnerNotes(),
                 result == null ? null : result.getValue(),
                 payload,
+                task == null ? null : task.getAttemptNumber(),
+                task == null ? null : task.getStartUnit(),
+                task == null ? null : task.getEndUnit(),
+                result == null ? null : result.getElapsedMs(),
+                checkpoint == null ? null : checkpoint.getStep(),
+                checkpoint == null ? null : checkpoint.getSumValue(),
                 kit.iso(row.getCreatedAt()),
                 kit.iso(row.getReviewedAt()),
                 history

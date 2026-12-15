@@ -15,6 +15,10 @@ public interface SubmissionRepository extends JpaRepository<Submission, String> 
 
     Optional<Submission> findByResultId(String resultId);
 
+    Optional<Submission> findByAttemptId(String attemptId);
+
+    Optional<Submission> findByTaskIdAndAttemptId(String taskId, String attemptId);
+
     long countBySessionIdAndReviewStatus(String sessionId, String reviewStatus);
 
     long countByWorkerIdAndReviewStatus(String workerId, String reviewStatus);

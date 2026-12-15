@@ -407,6 +407,15 @@ public class TaskService {
         }
         Worker worker = lockWorker(workerId, token);
         Task task = lockTask(taskId);
+        // Idempotent ACK: offline/retry after a successful commit must not create another result/submission.
+        if (Task.COMPLETED.equals(task.getStatus()) && reviews.hasSubmissionForAttempt(request.attemptId())) {
+            TaskAttempt prior = attempts.findById(request.attemptId()).orElse(null);
+            if (prior != null
+                    && prior.getTask().getId().equals(task.getId())
+                    && prior.getWorker().getId().equals(worker.getId())) {
+                return new Wire.ResultView(true, task.getStatus(), task.getId(), "");
+            }
+        }
         LocalDateTime now = kit.now();
         TaskAttempt attempt = live(task, worker, request.attemptId(), request.leaseToken(), now);
         Job job = jobs.lockById(task.getJob().getId()).orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "job not found"));
