@@ -2,10 +2,11 @@ import { useEffect, useMemo, useState } from "react";
 import { api } from "../api";
 import { CLOSED_PAGE, headlineLabel, type Headline } from "../contributor";
 import { DeviceAssessmentPanel } from "./DeviceAssessment";
+import { MemoryPreflightPanel } from "./MemoryPreflightPanel";
 import { LiveWorkspace, taskTitle, type ResultPreview } from "./LiveWorkspace";
 import { formatMs } from "../format";
 import { shortId } from "../format";
-import type { DeviceInfo } from "../device";
+import { assessDevice, type DeviceInfo } from "../device";
 import { pendingResultCount, type RecoverySnapshot, type SyncStats } from "../offline";
 import { sessionLabel } from "../status";
 import type { WorkerCreds } from "../storage";
@@ -95,6 +96,22 @@ export function ContributorWorkspace(props: {
   const [busy, setBusy] = useState(false);
   const [offerError, setOfferError] = useState("");
   const [pendingOffline, setPendingOffline] = useState(0);
+  const [preflightDevice, setPreflightDevice] = useState<DeviceInfo>(props.device);
+
+  useEffect(() => {
+    setPreflightDevice(props.device);
+  }, [props.device]);
+
+  useEffect(() => {
+    if (!assessOpen || !selectedOffer) return;
+    let alive = true;
+    void assessDevice().then((next) => {
+      if (alive) setPreflightDevice(next);
+    });
+    return () => {
+      alive = false;
+    };
+  }, [assessOpen, selectedOffer?.job_id]);
 
   useEffect(() => {
     let alive = true;
@@ -709,9 +726,14 @@ export function ContributorWorkspace(props: {
                 <div><dt className="text-xs text-muted">Output</dt><dd>{selectedOffer.output_note}</dd></div>
               </dl>
             ) : (
-              <div className="mt-4">
+              <div className="mt-4 space-y-3">
+                <MemoryPreflightPanel
+                  device={preflightDevice}
+                  offer={selectedOffer}
+                  title="Resource preflight before acceptance"
+                />
                 <DeviceAssessmentPanel
-                  device={props.device}
+                  device={preflightDevice}
                   benchmarkMs={props.benchmarkMs}
                   connection={props.connection}
                   online={props.online}
@@ -732,6 +754,9 @@ export function ContributorWorkspace(props: {
                       const needsAccept = !selectedOffer.accepted;
                       void (async () => {
                         try {
+                          // Recheck browser memory immediately before accept (hints only; never blocks).
+                          const fresh = await assessDevice();
+                          setPreflightDevice(fresh);
                           if (needsAccept) await props.onOffer("accept", jobId);
                           await props.onOffer("start", jobId);
                           setSelectedOffer(null);

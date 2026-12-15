@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { formatMs } from "../format";
 import type { DeviceInfo } from "../device";
+import { MemoryPreflightPanel } from "./MemoryPreflightPanel";
 import type { Assessment, Offer } from "../types";
 
 type StatusTone = "ok" | "warn" | "muted" | "bad";
@@ -76,6 +77,8 @@ export function DeviceAssessmentPanel(props: {
           detail={browser.detail}
         />
       </div>
+
+      {offer ? <MemoryPreflightPanel device={device} offer={offer} compact={compact} title="Task memory preflight" /> : null}
 
       <AiAssessmentBlock offer={offer ?? null} assessment={assessment} />
     </section>
@@ -158,29 +161,36 @@ function cpuStatusFor(device: DeviceInfo, offer: Offer | null): { label: string;
 }
 
 function ramCard(device: DeviceInfo): { value: string; unit?: string; badge: string; tone: StatusTone; detail: string } {
-  if (device.device_memory_gb != null && device.memory_source === "deviceMemory") {
+  if (device.device_memory_gb != null) {
+    const heap =
+      device.js_heap_mb != null
+        ? ` · heap ${device.js_heap_mb} MB used${device.js_heap_limit_mb != null ? ` / ${device.js_heap_limit_mb} MB limit` : ""}`
+        : "";
     return {
       value: String(device.device_memory_gb),
-      unit: "GB approximate",
+      unit: "GB approx.",
       badge: "Approximate",
       tone: "ok",
-      detail: "navigator.deviceMemory coarse hint · not free system RAM",
+      detail: `navigator.deviceMemory · not free system RAM${heap}`,
     };
   }
   if (device.js_heap_mb != null) {
     return {
       value: String(device.js_heap_mb),
-      unit: "MB JS heap",
+      unit: "MB heap used",
       badge: "Heap only",
       tone: "warn",
-      detail: "Browser JS heap · device RAM not reported",
+      detail:
+        device.js_heap_limit_mb != null
+          ? `performance.memory · limit ${device.js_heap_limit_mb} MB · device RAM not exposed`
+          : "performance.memory · device RAM not exposed by this browser",
     };
   }
   return {
-    value: "Not available",
-    badge: "Unavailable",
+    value: "Not exposed",
+    badge: "Browser limit",
     tone: "muted",
-    detail: "This browser does not expose device memory",
+    detail: "Not exposed by this browser (no deviceMemory or performance.memory)",
   };
 }
 

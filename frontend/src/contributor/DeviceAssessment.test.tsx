@@ -1,5 +1,5 @@
-import { render, screen } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { cleanup, render, screen, within } from "@testing-library/react";
+import { afterEach, describe, expect, it } from "vitest";
 import { DeviceAssessmentPanel } from "./DeviceAssessment";
 import type { DeviceInfo } from "../device";
 import type { Offer } from "../types";
@@ -13,6 +13,7 @@ const device: DeviceInfo = {
   gpu_available: true,
   gpu_adapter: "vendor arch",
   js_heap_mb: 42,
+  js_heap_limit_mb: 2048,
   memory_source: "deviceMemory",
   logical_processors_note: "note",
 };
@@ -55,6 +56,8 @@ const offer = {
 } as Offer;
 
 describe("DeviceAssessmentPanel", () => {
+  afterEach(() => cleanup());
+
   it("highlights CPU, memory, GPU, and browser values without inventing free RAM", () => {
     render(
       <DeviceAssessmentPanel
@@ -65,27 +68,36 @@ describe("DeviceAssessmentPanel", () => {
         offer={offer}
       />,
     );
-    expect(screen.getAllByText("8").length).toBeGreaterThanOrEqual(2);
-    expect(screen.getByText(/logical processors/i)).toBeTruthy();
-    expect(screen.getByText(/GB approximate/i)).toBeTruthy();
-    expect(screen.getByText(/not free system RAM/i)).toBeTruthy();
-    expect(screen.getByText("WebGPU")).toBeTruthy();
-    expect(screen.getByText(/Adapter · vendor arch/i)).toBeTruthy();
-    expect(screen.getByTestId("ai-device-assessment").textContent).toMatch(/Suitable/);
-    expect(screen.getByTestId("ai-device-assessment").textContent).toMatch(/ai/);
+    const root = screen.getByTestId("device-assessment");
+    expect(within(root).getAllByText("8").length).toBeGreaterThanOrEqual(2);
+    expect(within(root).getByText(/logical processors/i)).toBeTruthy();
+    expect(within(root).getByText(/GB approx/i)).toBeTruthy();
+    expect(within(root).getByText(/not free system RAM/i)).toBeTruthy();
+    expect(within(root).getByTestId("memory-preflight")).toBeTruthy();
+    expect(within(root).getByText("WebGPU")).toBeTruthy();
+    expect(within(root).getByText(/Adapter · vendor arch/i)).toBeTruthy();
+    expect(within(root).getByTestId("ai-device-assessment").textContent).toMatch(/Suitable/);
+    expect(within(root).getByTestId("ai-device-assessment").textContent).toMatch(/ai/);
   });
 
-  it("shows honest unavailable memory when the browser omits deviceMemory", () => {
+  it("shows honest not-exposed memory when the browser omits deviceMemory", () => {
     render(
       <DeviceAssessmentPanel
-        device={{ ...device, device_memory_gb: null, memory_source: "unavailable", js_heap_mb: null }}
+        device={{
+          ...device,
+          device_memory_gb: null,
+          memory_source: "unavailable",
+          js_heap_mb: null,
+          js_heap_limit_mb: null,
+        }}
         benchmarkMs={null}
         connection="Connecting"
         online
       />,
     );
-    expect(screen.getAllByText("Not available").length).toBeGreaterThan(0);
-    expect(screen.getByText(/does not expose device memory/i)).toBeTruthy();
-    expect(screen.getByText("Not measured")).toBeTruthy();
+    const root = screen.getByTestId("device-assessment");
+    expect(within(root).getAllByText(/Not exposed/i).length).toBeGreaterThan(0);
+    expect(within(root).getByText("Not measured")).toBeTruthy();
+    expect(screen.queryByText(/^Unavailable$/)).toBeNull();
   });
 });

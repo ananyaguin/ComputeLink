@@ -29,6 +29,7 @@ const device: DeviceInfo = {
   gpu_available: false,
   gpu_adapter: null,
   js_heap_mb: null,
+  js_heap_limit_mb: null,
   memory_source: "deviceMemory",
   logical_processors_note: "logical",
 };

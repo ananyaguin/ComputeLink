@@ -2,8 +2,10 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../api";
 import { CLOSED_PAGE, headlineLabel, type Headline } from "../contributor";
 import { DeviceAssessmentPanel } from "./DeviceAssessment";
-import type { DeviceInfo } from "../device";
+import { MemoryPreflightPanel } from "./MemoryPreflightPanel";
+import { readDevice, type DeviceInfo } from "../device";
 import { formatMs, shortId } from "../format";
+import { buildMemoryPreflight, formatMb } from "../memoryPreflight";
 import { backendOrigin } from "../origin";
 import type { ClaimedTask, Offer, Submission } from "../types";
 import type { RecoverySnapshot, SyncStats } from "../offline";
@@ -82,6 +84,26 @@ export function LiveWorkspace(props: {
   const [localOp, setLocalOp] = useState<(typeof IMAGE_OPS)[number]>("grayscale");
   const [instruction, setInstruction] = useState("");
   const loadedTaskRef = useRef<string | null>(null);
+  const [liveDevice, setLiveDevice] = useState(props.device);
+
+  useEffect(() => {
+    setLiveDevice(props.device);
+  }, [props.device]);
+
+  // Refresh heap / deviceMemory hints without remounting the workspace.
+  useEffect(() => {
+    const tick = () => {
+      const snap = readDevice();
+      setLiveDevice((prev) => ({
+        ...snap,
+        gpu_available: prev.gpu_available,
+        gpu_adapter: prev.gpu_adapter,
+      }));
+    };
+    tick();
+    const id = window.setInterval(tick, 5000);
+    return () => window.clearInterval(id);
+  }, []);
 
   // Sync mode when job type changes; do not clobber unsaved human edits mid-task.
   useEffect(() => {
@@ -484,14 +506,15 @@ export function LiveWorkspace(props: {
       </section>
 
       {/* Resources */}
-      <section className="surface-card rounded-2xl p-4">
-        <h2 className="mb-3 text-sm font-semibold">Resources</h2>
-        <ResourceMeters device={props.device} offer={activeOffer} />
-        <details className="mt-3">
+      <section className="surface-card rounded-2xl p-4 space-y-3">
+        <h2 className="text-sm font-semibold">Resources</h2>
+        <MemoryPreflightPanel device={liveDevice} offer={activeOffer} title="Live memory status" />
+        <ResourceMeters device={liveDevice} offer={activeOffer} />
+        <details>
           <summary className="cursor-pointer text-xs text-muted">Full device assessment</summary>
           <div className="mt-2">
             <DeviceAssessmentPanel
-              device={props.device}
+              device={liveDevice}
               benchmarkMs={props.benchmarkMs}
               connection={props.connection}
               online={props.online}
@@ -601,14 +624,19 @@ function ModeTab(props: {
 
 function ResourceMeters({ device, offer }: { device: DeviceInfo; offer: Offer | null }) {
   const cpu = device.hardware_concurrency;
-  const ramHint = device.device_memory_gb;
   const cpuNeed = offer?.min_cores ?? null;
-  const ramNeed = offer?.min_memory_gb ?? null;
+  const preflight = buildMemoryPreflight(device, offer);
+  const ramValue =
+    device.device_memory_gb != null
+      ? `${device.device_memory_gb} GB approx.`
+      : device.js_heap_mb != null
+        ? `${formatMb(device.js_heap_mb)} heap used`
+        : "Not exposed by this browser";
   return (
     <div className="grid gap-3 sm:grid-cols-3">
       <Meter
         label="CPU"
-        value={cpu == null ? "Unavailable" : `${cpu} logical`}
+        value={cpu == null ? "Not exposed by this browser" : `${cpu} logical`}
         detail={
           cpuNeed == null
             ? "Browser-reported cores · not utilization"
@@ -619,22 +647,20 @@ function ResourceMeters({ device, offer }: { device: DeviceInfo; offer: Offer | 
       />
       <Meter
         label="GPU"
-        value={device.gpu_available ? device.gpu_adapter || "WebGPU ready" : "Unavailable"}
+        value={device.gpu_available ? device.gpu_adapter || "WebGPU ready" : "Not exposed / unsupported"}
         detail="Adapter presence only · VRAM / utilization not exposed"
         pct={null}
         note="Estimated / unavailable"
       />
       <Meter
-        label="RAM"
-        value={ramHint == null ? "Unavailable" : `${ramHint} GB hint`}
-        detail={
-          ramNeed == null
-            ? device.memory_source === "deviceMemory"
-              ? "navigator.deviceMemory device hint — not free RAM"
-              : "JS heap / unavailable — not system free RAM"
-            : `Job hint ≥ ${ramNeed} GB · device hint ${ramHint ?? "—"} GB`
+        label="Memory"
+        value={ramValue}
+        detail={`Device estimate · heap ${formatMb(device.js_heap_mb)} / limit ${formatMb(device.js_heap_limit_mb)} · task budget ${formatMb(preflight.budget.estimatedMb)}`}
+        pct={
+          preflight.task.estimatedMb != null && preflight.budget.estimatedMb
+            ? Math.min(100, Math.round((preflight.task.estimatedMb / Math.max(preflight.budget.estimatedMb, 1)) * 100))
+            : null
         }
-        pct={ramHint != null && ramNeed != null ? Math.min(100, Math.round((ramNeed / Math.max(ramHint, 0.1)) * 100)) : null}
         note="Not free system RAM"
       />
     </div>
