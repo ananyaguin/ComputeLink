@@ -438,7 +438,8 @@ export function Join({ sessionId: routeSessionId, token }: { sessionId: string; 
         let cancelTask: () => void = () => undefined;
         const onProgress = (nextFraction: number) => {
           if (!alive) return;
-          setFraction(nextFraction);
+          // Avoid re-renders when the adapter reports the same fraction (stops progress-bar flicker).
+          setFraction((prev) => (Math.abs(prev - nextFraction) < 0.0005 ? prev : nextFraction));
           if (!onlineRef.current) return;
           const mark = Date.now();
           if (mark - lastProgress < 3000) return;
@@ -457,7 +458,18 @@ export function Join({ sessionId: routeSessionId, token }: { sessionId: string; 
           push(`Saving checkpoint at unit ${step.toLocaleString()}.`);
           void saveCheckpoint(active.workerId, next).then(() => recordLocalChunk(active.workerId));
           if (alive) {
-            setCurrent(next);
+            // Preserve object identity when checkpoint fields are unchanged.
+            setCurrent((prev) => {
+              if (
+                prev &&
+                prev.task_id === task.task_id &&
+                prev.checkpoint_step === step &&
+                prev.checkpoint_sum === sum
+              ) {
+                return prev;
+              }
+              return next;
+            });
             setLastCheckpointAt(new Date().toISOString());
           }
           if (!onlineRef.current) {
@@ -595,10 +607,12 @@ export function Join({ sessionId: routeSessionId, token }: { sessionId: string; 
       setError(caught instanceof Error ? caught.message : "The worker loop stopped.");
     };
 
+    let pumpBusy = false;
     const pump = async () => {
       const prefsNow = loadWorkerPrefs();
       if (
         !alive ||
+        pumpBusy ||
         holdRecoveryRef.current ||
         !canClaimWork({
           online: onlineRef.current,
@@ -613,6 +627,7 @@ export function Join({ sessionId: routeSessionId, token }: { sessionId: string; 
       ) {
         return;
       }
+      pumpBusy = true;
       state.inflight += 1;
       try {
         const claimed = await api.claim(active.sessionId, active.workerId, active.workerToken);
@@ -638,6 +653,8 @@ export function Join({ sessionId: routeSessionId, token }: { sessionId: string; 
         state.inflight -= 1;
         if (await rejectWorker(caught)) return;
         fail(caught);
+      } finally {
+        pumpBusy = false;
       }
     };
 

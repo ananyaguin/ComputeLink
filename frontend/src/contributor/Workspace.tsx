@@ -3,6 +3,7 @@ import { api } from "../api";
 import { CLOSED_PAGE, headlineLabel, type Headline } from "../contributor";
 import { DeviceAssessmentPanel } from "./DeviceAssessment";
 import { LiveWorkspace, taskTitle, type ResultPreview } from "./LiveWorkspace";
+import { formatMs } from "../format";
 import { shortId } from "../format";
 import type { DeviceInfo } from "../device";
 import { pendingResultCount, type RecoverySnapshot, type SyncStats } from "../offline";
@@ -119,31 +120,37 @@ export function ContributorWorkspace(props: {
 
   useEffect(() => {
     let alive = true;
-    void api.contributorSummary(props.sessionId, props.userToken).then((row) => {
-      if (alive) setSummary(row);
-    }).catch(() => undefined);
-    void api.mySubmissions(props.creds.workerId, props.creds.workerToken).then((rows) => {
-      if (alive) setSubmissions(rows);
-    }).catch(() => undefined);
-    void api.notifications(props.userToken).then((rows) => {
-      if (alive) setNotes(rows);
-    }).catch(() => undefined);
-    const timer = window.setInterval(() => {
-      void api.contributorSummary(props.sessionId, props.userToken).then((row) => {
-        if (alive) setSummary(row);
-      }).catch(() => undefined);
-      void api.mySubmissions(props.creds.workerId, props.creds.workerToken).then((rows) => {
-        if (alive) setSubmissions(rows);
-      }).catch(() => undefined);
-      void api.notifications(props.userToken).then((rows) => {
-        if (alive) setNotes(rows);
-      }).catch(() => undefined);
-    }, 5000);
+    let inflight = false;
+    const refresh = async () => {
+      if (!alive || inflight) return;
+      inflight = true;
+      try {
+        const [row, rows, noteRows] = await Promise.all([
+          api.contributorSummary(props.sessionId, props.userToken).catch(() => null),
+          api.mySubmissions(props.creds.workerId, props.creds.workerToken).catch(() => null),
+          api.notifications(props.userToken).catch(() => null),
+        ]);
+        if (!alive) return;
+        if (row) {
+          setSummary((prev) => (prev && sameSummary(prev, row) ? prev : row));
+        }
+        if (rows) {
+          setSubmissions((prev) => (sameSubmissions(prev, rows) ? prev : rows));
+        }
+        if (noteRows) {
+          setNotes((prev) => (sameNotes(prev, noteRows) ? prev : noteRows));
+        }
+      } finally {
+        inflight = false;
+      }
+    };
+    void refresh();
+    const timer = window.setInterval(() => void refresh(), 5000);
     return () => {
       alive = false;
       window.clearInterval(timer);
     };
-  }, [props.sessionId, props.userToken, props.creds.workerId, props.creds.workerToken, props.completed, props.current?.task_id]);
+  }, [props.sessionId, props.userToken, props.creds.workerId, props.creds.workerToken]);
 
   const filtered = useMemo(() => {
     return props.offers.filter((offer) => {
@@ -397,44 +404,113 @@ export function ContributorWorkspace(props: {
         ) : null}
 
         {tab === "active" ? (
-          <div className="space-y-4">
+          <div className="space-y-3" data-testid="my-active-work">
             {activeOffers.length === 0 && !props.current ? (
-              <section className="rounded-2xl border border-line bg-card/90 p-4">
+              <section className="surface-card rounded-2xl p-4">
                 <p className="text-sm font-medium">No active contributions</p>
-                <p className="mt-2 text-sm text-muted">Select a job under Available Work, review your device capabilities, then Accept &amp; Start Work.</p>
+                <p className="mt-2 text-sm text-muted">Select a job under Available Work, review your device, then Accept &amp; Start Work.</p>
                 <Button className="mt-3" onClick={() => setTab("available")}>
                   Browse available jobs
                 </Button>
               </section>
             ) : null}
-            {activeOffers.map((offer) => (
-              <section key={offer.job_id} className="rounded-2xl border border-line bg-card/90 p-4 text-sm">
-                <p className="font-semibold">{offer.job_name}</p>
-                <p className="text-muted">
-                  {offer.category_label} · {offer.work_mode} · {offer.kind} · {offer.completed_tasks}/{offer.task_count} tasks
-                </p>
-                <Button className="mt-3" tone="ghost" onClick={() => setTab("workspace")}>
-                  Open Active Workplace
-                </Button>
-              </section>
-            ))}
-            {props.current ? (
-              <section className="rounded-2xl border border-line bg-card/90 p-4 text-sm">
-                <p className="font-semibold">Assigned task {shortId(props.current.task_id)}</p>
-                <p className="text-muted">
-                  {props.current.kind} · {props.current.work_mode ?? "automatic"} · attempt {props.current.attempt_number}
-                </p>
-                <p className="mt-2">{taskTitle(props.current)}</p>
-                <p className="mt-1 text-muted">Progress {percent}%</p>
+            {activeOffers.map((offer) => {
+              const isLive = props.current?.job_id === offer.job_id;
+              const jobPct =
+                offer.task_count > 0
+                  ? Math.round((offer.completed_tasks / offer.task_count) * 100)
+                  : 0;
+              const livePct = isLive ? percent : jobPct;
+              const status = activeWorkStatus({
+                offer,
+                current: isLive ? props.current : null,
+                participation: props.participation,
+                headline: props.status,
+                resultPreview: props.resultPreview,
+              });
+              return (
+                <section
+                  key={offer.job_id}
+                  className="surface-card accent-edge rounded-2xl p-4"
+                  data-testid="active-work-card"
+                >
+                  <div className="flex flex-wrap items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <h3 className="truncate text-base font-semibold">{offer.job_name}</h3>
+                      <p className="mt-1 text-xs text-muted line-clamp-2">{offer.explanation}</p>
+                    </div>
+                    <StatusPill status={status} />
+                  </div>
+                  <dl className="mt-3 grid gap-2 text-xs sm:grid-cols-2 lg:grid-cols-4">
+                    <div>
+                      <dt className="text-muted">Assignment</dt>
+                      <dd className="font-mono tabular-nums">
+                        {isLive && props.current ? shortId(props.current.task_id) : shortId(offer.job_id)}
+                      </dd>
+                    </div>
+                    <div>
+                      <dt className="text-muted">Tasks</dt>
+                      <dd className="tabular-nums">
+                        {offer.completed_tasks}/{offer.task_count}
+                        {isLive ? ` · unit progress ${percent}%` : ""}
+                      </dd>
+                    </div>
+                    <div>
+                      <dt className="text-muted">Resources</dt>
+                      <dd>
+                        CPU {props.device.hardware_concurrency ?? "—"} · GPU{" "}
+                        {props.device.gpu_available ? "ready" : "n/a"} · RAM{" "}
+                        {props.device.device_memory_gb != null ? `${props.device.device_memory_gb} GB hint` : "n/a"}
+                      </dd>
+                    </div>
+                    <div>
+                      <dt className="text-muted">Updated</dt>
+                      <dd>{props.heartbeatAt || "—"} · {headlineLabel(props.status)}</dd>
+                    </div>
+                  </dl>
+                  <div className="mt-3 h-2 overflow-hidden rounded-full bg-ink/80" role="progressbar" aria-valuenow={livePct} aria-valuemin={0} aria-valuemax={100}>
+                    <div
+                      className="h-full rounded-full bg-cyan transition-[width] duration-500 ease-out"
+                      style={{ width: `${livePct}%` }}
+                    />
+                  </div>
+                  <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
+                    <p className="text-xs text-muted">
+                      {isLive && props.startedAt
+                        ? `Duration ${formatElapsed(Date.now() - props.startedAt)}`
+                        : `${offer.work_mode ?? "automatic"} · ${offer.kind}`}
+                    </p>
+                    <Button onClick={() => setTab("workspace")}>Open Workspace</Button>
+                  </div>
+                </section>
+              );
+            })}
+            {props.current && !activeOffers.some((o) => o.job_id === props.current!.job_id) ? (
+              <section className="surface-card rounded-2xl p-4" data-testid="active-work-card">
+                <div className="flex flex-wrap items-start justify-between gap-2">
+                  <div>
+                    <h3 className="text-base font-semibold">{taskTitle(props.current)}</h3>
+                    <p className="mt-1 text-xs text-muted">Task {shortId(props.current.task_id)}</p>
+                  </div>
+                  <StatusPill status="Running" />
+                </div>
+                <div className="mt-3 h-2 overflow-hidden rounded-full bg-ink/80">
+                  <div className="h-full rounded-full bg-cyan transition-[width] duration-500 ease-out" style={{ width: `${percent}%` }} />
+                </div>
                 <Button className="mt-3" onClick={() => setTab("workspace")}>
-                  Continue in workplace
+                  Open Workspace
                 </Button>
               </section>
             ) : null}
           </div>
         ) : null}
 
-        {tab === "workspace" ? (
+        {/* Keep LiveWorkspace mounted while contributing to avoid 1s remount blink on tab/poll updates. */}
+        <div
+          className={tab === "workspace" ? "block" : "hidden"}
+          aria-hidden={tab !== "workspace"}
+          data-testid="workspace-pane"
+        >
           <LiveWorkspace
             status={props.status}
             connection={props.connection}
@@ -455,6 +531,7 @@ export function ContributorWorkspace(props: {
             resultPreview={props.resultPreview}
             startedAt={props.startedAt}
             lastCheckpointAt={props.lastCheckpointAt}
+            submissions={submissions}
             onBrowseJobs={() => setTab("available")}
             onPause={props.onPause}
             onResume={props.onResume}
@@ -467,7 +544,7 @@ export function ContributorWorkspace(props: {
               await api.saveDraft(task.task_id, props.creds.workerId, props.creds.workerToken, text);
             }}
           />
-        ) : null}
+        </div>
 
         {tab === "completed" ? (
           <div className="space-y-3">
@@ -709,6 +786,88 @@ function Metric({ label, value }: { label: string; value: string }) {
       <p className="mt-1 truncate text-xl font-semibold tabular-nums text-text">{value}</p>
     </div>
   );
+}
+
+function sameSummary(a: ContributorSummary, b: ContributorSummary): boolean {
+  return (
+    a.available_jobs === b.available_jobs &&
+    a.active_contributions === b.active_contributions &&
+    a.completed_tasks === b.completed_tasks &&
+    a.pending_reviews === b.pending_reviews &&
+    a.approved_submissions === b.approved_submissions &&
+    a.rejected_submissions === b.rejected_submissions &&
+    a.device_status === b.device_status
+  );
+}
+
+function sameSubmissions(a: Submission[], b: Submission[]): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i += 1) {
+    if (a[i].id !== b[i].id || a[i].review_status !== b[i].review_status || a[i].reviewed_at !== b[i].reviewed_at) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function sameNotes(a: NotificationItem[], b: NotificationItem[]): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i += 1) {
+    if (a[i].id !== b[i].id || a[i].read !== b[i].read) return false;
+  }
+  return true;
+}
+
+type WorkStatus =
+  | "Assigned"
+  | "Accepted"
+  | "Running"
+  | "Paused"
+  | "Completed"
+  | "Failed"
+  | "Awaiting verification";
+
+function activeWorkStatus(input: {
+  offer: Offer;
+  current: ClaimedTask | null;
+  participation: "active" | "paused";
+  headline: Headline;
+  resultPreview: ResultPreview | null;
+}): WorkStatus {
+  if (input.participation === "paused") return "Paused";
+  if (input.resultPreview?.ackStatus === "rejected") return "Failed";
+  if (
+    input.resultPreview?.ackStatus === "accepted" &&
+    input.current &&
+    input.resultPreview.taskId === input.current.task_id
+  ) {
+    return "Awaiting verification";
+  }
+  if (input.current) return "Running";
+  if (input.offer.contributing) return "Accepted";
+  if (input.offer.accepted) return "Assigned";
+  if (input.offer.status === "completed") return "Completed";
+  return "Assigned";
+}
+
+function StatusPill({ status }: { status: WorkStatus }) {
+  const tone =
+    status === "Running" || status === "Accepted"
+      ? "bg-cyan/15 text-cyan"
+      : status === "Awaiting verification"
+        ? "bg-violet/20 text-violet"
+        : status === "Paused" || status === "Assigned"
+          ? "bg-warn/15 text-warn"
+          : status === "Failed"
+            ? "bg-bad/15 text-bad"
+            : status === "Completed"
+              ? "bg-ok/15 text-ok"
+              : "bg-white/10 text-muted";
+  return <span className={`rounded-full px-2.5 py-1 text-[11px] font-medium ${tone}`}>{status}</span>;
+}
+
+function formatElapsed(ms: number): string {
+  return formatMs(Math.max(0, ms));
 }
 
 function Diag({ label, value, source }: { label: string; value: string; source: string }) {

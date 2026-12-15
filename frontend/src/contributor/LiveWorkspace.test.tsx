@@ -118,6 +118,7 @@ const baseProps = {
   resultPreview: null,
   startedAt: Date.now() - 5000,
   lastCheckpointAt: new Date().toISOString(),
+  submissions: [],
   onBrowseJobs: vi.fn(),
   onPause: vi.fn(),
   onResume: vi.fn(),
@@ -137,7 +138,7 @@ describe("LiveWorkspace", () => {
     expect(screen.getByTestId("live-workspace")).toBeTruthy();
     expect(screen.getByTestId("live-progress-percent").textContent).toBe("40%");
     expect(screen.getByText("Hash job")).toBeTruthy();
-    expect(screen.getByText(/Local execution progress/i)).toBeTruthy();
+    expect(screen.getByText(/Live execution/i)).toBeTruthy();
     expect(screen.getByText("Task received.")).toBeTruthy();
     expect(screen.queryByText(/animate-pulse/)).toBeNull();
   });
