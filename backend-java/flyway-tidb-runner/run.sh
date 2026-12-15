@@ -5,6 +5,7 @@
 #
 # Usage (from this directory):
 #   ./run.sh dry-run
+#   ./run.sh info
 #   ./run.sh repair
 #   ./run.sh migrate
 #
@@ -132,6 +133,10 @@ case "$ACTION" in
   dry-run|validate-env)
     print_dry_run
     ;;
+  info)
+    # Read-only schema history report. Does not repair, migrate, validate, or clean.
+    run_flyway info
+    ;;
   repair)
     run_flyway repair
     ;;
@@ -139,9 +144,9 @@ case "$ACTION" in
     run_flyway migrate
     ;;
   "")
-    fail "Usage: $0 dry-run | repair | migrate"
+    fail "Usage: $0 dry-run | info | repair | migrate"
     ;;
   *)
-    fail "Unknown action '${ACTION}'. Use: dry-run | repair | migrate"
+    fail "Unknown action '${ACTION}'. Use: dry-run | info | repair | migrate"
     ;;
 esac
