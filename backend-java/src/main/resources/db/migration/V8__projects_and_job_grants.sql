@@ -19,7 +19,10 @@ ALTER TABLE jobs
     ADD COLUMN published TINYINT(1) NOT NULL DEFAULT 1,
     ADD COLUMN paused TINYINT(1) NOT NULL DEFAULT 0,
     ADD COLUMN workload_version VARCHAR(16) NOT NULL DEFAULT '1',
-    ADD COLUMN requirements_json TEXT NULL,
+    ADD COLUMN requirements_json TEXT NULL;
+
+-- Separate statement: TiDB cannot add a column and a foreign key on it in one ALTER.
+ALTER TABLE jobs
     ADD CONSTRAINT fk_jobs_project FOREIGN KEY (project_id) REFERENCES projects (id);
 
 CREATE TABLE job_grants (
